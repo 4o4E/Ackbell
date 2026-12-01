@@ -1,0 +1,27 @@
+plugins {
+    id("com.android.kotlin.multiplatform.library")
+    id("org.jetbrains.kotlin.multiplatform")
+    id("org.jetbrains.compose")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+kotlin {
+    androidLibrary {
+        namespace = "chronos.reminders.ui"
+        compileSdk = 36
+        minSdk = 26
+    }
+
+    jvm()
+
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":reminder-core"))
+            implementation(compose.runtime)
+            implementation(compose.foundation)
+            implementation(compose.material3)
+            implementation(compose.ui)
+            implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.7.1")
+        }
+    }
+}

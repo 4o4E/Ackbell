@@ -1,0 +1,558 @@
+package chronos.reminders.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import chronos.reminders.ClientView
+import chronos.reminders.Device
+import chronos.reminders.Item
+import chronos.reminders.ReminderControl
+import chronos.reminders.Rule
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+private enum class HistoryFilter { ALL, UNREAD, READ }
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun ReminderScreen(
+    control: ReminderControl,
+    onBack: (() -> Unit)? = null,
+    openItem: Pair<String, Long>? = null
+) {
+    val view by control.view.collectAsState()
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var editingRule by remember { mutableStateOf<Rule?>(null) }
+    var showRuleEditor by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<Item?>(null) }
+    var filter by remember { mutableStateOf(HistoryFilter.ALL) }
+    var confirmDelete by remember { mutableStateOf<Rule?>(null) }
+    var editRulesSnapshot by remember { mutableStateOf<List<Rule>>(emptyList()) }
+    var editVersionSnapshot by remember { mutableStateOf<Long?>(null) }
+    var deleteSnapshot by remember { mutableStateOf<Pair<Long, List<Rule>>?>(null) }
+    var consumedOpenItem by remember { mutableStateOf<Pair<String, Long>?>(null) }
+
+    // 通知只定位具体记录，消费一次；打开详情不自动标记已读。
+    LaunchedEffect(openItem, view.items) {
+        val target = openItem
+        if (target == null) {
+            consumedOpenItem = null
+            return@LaunchedEffect
+        }
+        if (consumedOpenItem == target) return@LaunchedEffect
+        val item = view.items.firstOrNull { it.ruleId == target.first && it.at == target.second } ?: return@LaunchedEffect
+        detail = item
+        consumedOpenItem = target
+    }
+
+    val history = remember(view.items, filter) {
+        view.items.filter { item ->
+            when (filter) {
+                HistoryFilter.ALL -> true
+                HistoryFilter.UNREAD -> !item.read
+                HistoryFilter.READ -> item.read
+            }
+        }.sortedByDescending(Item::at)
+    }
+    fun launchOperation(operation: suspend () -> Unit) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            error = null
+            try {
+                operation()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message?.takeIf(String::isNotBlank) ?: "操作失败，请重试。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("跨设备提醒") },
+                navigationIcon = {
+                    if (onBack != null) TextButton(onClick = onBack) { Text("返回") }
+                },
+                actions = {
+                    TextButton(enabled = view.connected && !busy, onClick = { launchOperation { control.sync() } }) {
+                        Text(if (busy) "处理中…" else "同步")
+                    }
+                }
+            )
+        }
+    ) { insets ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(insets),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "connection") {
+                ConnectionCard(view, busy, onConfigure = { endpoint, token, name ->
+                    launchOperation { control.configure(endpoint, token, name) }
+                })
+            }
+            if (error != null) {
+                item(key = "operation-error") {
+                    Card(Modifier.fillMaxWidth()) {
+                        Text(error.orEmpty(), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            item(key = "rules-header") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("提醒规则", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        Button(
+                            enabled = !busy && view.connected,
+                            onClick = {
+                                editingRule = null
+                                editVersionSnapshot = view.version
+                                editRulesSnapshot = snapshotRules(view.rules)
+                                error = null
+                                showRuleEditor = true
+                            }
+                        ) { Text("新增规则") }
+                    }
+                    if (!view.connected) Text("连接服务后可创建或同步提醒规则。", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (view.rules.isEmpty()) {
+                item(key = "no-rules") {
+                    Text("暂无提醒规则。创建规则后，所选设备会按本地计划提示。", style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                items(view.rules, key = { "rule-${it.id}" }) { rule ->
+                    val versionSnapshot = view.version
+                    val rulesSnapshot = snapshotRules(view.rules)
+                    RuleCard(
+                        rule = rule,
+                        devices = view.devices,
+                        busy = busy,
+                        onToggle = { enabled ->
+                            val updated = rulesSnapshot.map { if (it.id == rule.id) it.copy(enabled = enabled) else it }
+                            launchOperation { control.saveRules(versionSnapshot, updated) }
+                        },
+                        onEdit = {
+                            editingRule = rule.copy(targets = rule.targets.toSet())
+                            editVersionSnapshot = view.version
+                            editRulesSnapshot = snapshotRules(view.rules)
+                            error = null
+                            showRuleEditor = true
+                        },
+                        onDelete = {
+                            confirmDelete = rule
+                            deleteSnapshot = view.version to snapshotRules(view.rules)
+                            error = null
+                        }
+                    )
+                }
+            }
+            item(key = "history-title") {
+                Text("提醒历史（所有设备）", style = MaterialTheme.typography.titleLarge)
+            }
+            item(key = "history-filter") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(filter == HistoryFilter.ALL, { filter = HistoryFilter.ALL }, label = { Text("全部") })
+                    FilterChip(filter == HistoryFilter.UNREAD, { filter = HistoryFilter.UNREAD }, label = { Text("未读") })
+                    FilterChip(filter == HistoryFilter.READ, { filter = HistoryFilter.READ }, label = { Text("已读") })
+                }
+            }
+            if (history.isEmpty()) {
+                item(key = "empty-history") {
+                    Text(if (filter == HistoryFilter.ALL) "还没有提醒记录。" else "没有符合条件的记录。", style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                items(history, key = { "${it.ruleId}:${it.at}" }) { item ->
+                    HistoryCard(item, devices = view.devices, onOpen = { detail = item })
+                }
+            }
+        }
+
+    }
+    if (showRuleEditor) {
+        RuleEditorDialog(
+            initial = editingRule,
+            devices = view.devices,
+            busy = busy,
+            errorMessage = error,
+            onDismiss = { if (!busy) showRuleEditor = false },
+            onSave = { rule ->
+                val snapshot = editRulesSnapshot
+                val version = editVersionSnapshot ?: view.version
+                val newRules = if (editingRule == null) snapshot + rule else snapshot.map { if (it.id == rule.id) rule else it }
+                launchOperation {
+                    control.saveRules(version, newRules)
+                    showRuleEditor = false
+                }
+            }
+        )
+    }
+
+    confirmDelete?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("删除提醒规则？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("“${rule.title}”将停止后续提醒，已产生的历史记录会保留。")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    val snapshot = deleteSnapshot
+                    val version = snapshot?.first ?: view.version
+                    val updated = (snapshot?.second ?: snapshotRules(view.rules)).filterNot { it.id == rule.id }
+                    launchOperation {
+                        control.saveRules(version, updated)
+                        confirmDelete = null
+                    }
+                }) { Text("删除") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { confirmDelete = null }) { Text("取消") } }
+        )
+    }
+
+    detail?.let { selected ->
+        val item = view.items.firstOrNull { it.ruleId == selected.ruleId && it.at == selected.at } ?: selected
+        HistoryDetailDialog(
+            item = item,
+            devices = view.devices,
+            busy = busy,
+            errorMessage = error,
+            onDismiss = { detail = null },
+            onSetRead = { read -> launchOperation { control.mark(item, read) } }
+        )
+    }
+}
+
+@Composable
+private fun ConnectionCard(view: ClientView, busy: Boolean, onConfigure: (String, String, String) -> Unit) {
+    var endpoint by remember(view.endpoint) { mutableStateOf(view.endpoint) }
+    var token by remember { mutableStateOf("") }
+    var name by remember(view.device.name) { mutableStateOf(view.device.name) }
+    var editing by remember(view.connected) { mutableStateOf(!view.connected) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (view.connected) "已连接" else "尚未连接", style = MaterialTheme.typography.titleMedium)
+            Text("本设备：${view.device.name}", style = MaterialTheme.typography.bodyMedium)
+            Text("规则版本：${view.version}", style = MaterialTheme.typography.bodySmall)
+            view.error?.let { message -> Text(message, color = MaterialTheme.colorScheme.error) }
+            if (editing) {
+                OutlinedTextField(
+                    endpoint,
+                    { endpoint = it },
+                    label = { Text("服务地址") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    token,
+                    { token = it },
+                    label = { Text("访问令牌") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false
+                    ),
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(name, { name = it }, label = { Text("本设备名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(
+                    enabled = !busy && endpoint.isNotBlank() && token.isNotBlank() && name.isNotBlank(),
+                    onClick = { onConfigure(endpoint.trim(), token, name.trim()) }
+                ) { Text(if (busy) "连接中…" else "连接并同步") }
+                if (view.connected) TextButton(enabled = !busy, onClick = { editing = false }) { Text("取消") }
+            } else {
+                Text("服务：${view.endpoint}", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(enabled = !busy, onClick = { editing = true }) { Text("编辑连接") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleCard(
+    rule: Rule,
+    devices: List<Device>,
+    busy: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val targetNames = devices.filter { it.id in rule.targets }.joinToString { it.name }.ifBlank { "未选择设备" }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(rule.title, style = MaterialTheme.typography.titleMedium)
+                    Text(localDateTime(rule.at), style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(checked = rule.enabled, onCheckedChange = onToggle, enabled = !busy)
+            }
+            Text(rule.body, style = MaterialTheme.typography.bodyMedium)
+            Text(if (rule.interval == 0L) "一次性" else "间隔：${formatInterval(rule.interval)}", style = MaterialTheme.typography.bodySmall)
+            Text("目标：$targetNames", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(enabled = !busy, onClick = onEdit) { Text("编辑") }
+                TextButton(enabled = !busy, onClick = onDelete) { Text("删除") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTime::class)
+@Composable
+private fun RuleEditorDialog(
+    initial: Rule?,
+    devices: List<Device>,
+    busy: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (Rule) -> Unit
+) {
+    val now = remember { Clock.System.now().toEpochMilliseconds() }
+    var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
+    var body by remember(initial) { mutableStateOf(initial?.body.orEmpty()) }
+    var atText by remember(initial) { mutableStateOf(initial?.at?.let(::localDateTime) ?: localDateTime(now)) }
+    var epochText by remember(initial) { mutableStateOf((initial?.at ?: now).toString()) }
+    var intervalMillis by remember(initial) { mutableStateOf((initial?.interval ?: 0L).toString()) }
+    var enabled by remember(initial) { mutableStateOf(initial?.enabled ?: true) }
+    val selectedTargets = remember(initial) {
+        mutableStateOf((initial?.targets ?: setOfNotNull(devices.firstOrNull()?.id)).toSet())
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(if (initial == null) "新增提醒规则" else "编辑提醒规则") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(body, { body = it }, label = { Text("提醒内容") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    atText,
+                    { value ->
+                        atText = value
+                        runCatching { parseLocalDateTime(value) }.getOrNull()?.let { epochText = it.toString() } ?: run { epochText = "" }
+                    },
+                    label = { Text("本地日期与时间（YYYY-MM-DDTHH:mm）") },
+                    supportingText = { Text("按此设备当前时区解释；内部以 Unix 毫秒时间戳保存。") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    epochText,
+                    { value ->
+                        epochText = value.filter { it.isDigit() }
+                        epochText.toLongOrNull()?.let { atText = localDateTime(it) }
+                    },
+                    label = { Text("Unix 时间戳（毫秒）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    intervalMillis,
+                    { intervalMillis = it.filter(Char::isDigit) },
+                    label = { Text("重复间隔（毫秒；0 表示一次性）") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("接收设备", style = MaterialTheme.typography.titleSmall)
+                if (devices.isEmpty()) Text("尚无已注册设备，请先连接服务并同步设备列表。")
+                devices.forEach { device ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            val current = selectedTargets.value
+                            selectedTargets.value = if (device.id in current) current - device.id else current + device.id
+                        },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = device.id in selectedTargets.value,
+                            onCheckedChange = { checked ->
+                                val current = selectedTargets.value
+                                selectedTargets.value = if (checked) current + device.id else current - device.id
+                            }
+                        )
+                        Text("${device.name} · ${device.id}")
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(enabled, { enabled = it })
+                    Text("启用规则")
+                }
+                validationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                val at = epochText.toLongOrNull()
+                val interval = intervalMillis.toLongOrNull()?.takeIf { it >= 0L }
+                when {
+                    title.isBlank() -> validationError = "请填写标题。"
+                    at == null -> validationError = "请输入有效的本地日期时间或毫秒时间戳。"
+                    interval == null -> validationError = "重复间隔必须是非负的毫秒整数。"
+                    selectedTargets.value.isEmpty() -> validationError = "至少选择一台接收设备。"
+                    else -> {
+                        val rule = Rule(
+                            id = initial?.id ?: "reminder-${Clock.System.now().toEpochMilliseconds()}-${kotlin.random.Random.nextLong().toULong().toString(16)}",
+                            title = title.trim(),
+                            body = body.trim(),
+                            at = at,
+                            interval = interval,
+                            targets = selectedTargets.value,
+                            enabled = enabled
+                        )
+                        onSave(rule)
+                    }
+                }
+            }) { Text(if (busy) "保存中…" else "保存") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun HistoryCard(item: Item, devices: List<Device>, onOpen: () -> Unit) {
+    val targetNames = devices.filter { it.id in item.targets }.joinToString { it.name }.ifBlank { "无当前目标" }
+    Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleMedium)
+            Text(localDateTime(item.at), style = MaterialTheme.typography.bodySmall)
+            Text(if (item.read) "已读" else "未读", color = if (item.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+            Text("目标：$targetNames", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun HistoryDetailDialog(
+    item: Item,
+    devices: List<Device>,
+    busy: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSetRead: (Boolean) -> Unit
+) {
+    val targetNames = devices.filter { it.id in item.targets }.joinToString { it.name }.ifBlank { "无当前目标" }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(item.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(item.body)
+                Text("计划时间：${localDateTime(item.at)}")
+                Text("目标设备：$targetNames")
+                Text("状态：${if (item.read) "已读" else "未读"}")
+                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = { onSetRead(!item.read) }) {
+                Text(if (item.read) "取消已读" else "标记已读")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
+}
+
+@OptIn(ExperimentalTime::class)
+private fun localDateTime(epochMillis: Long): String =
+    Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+        .let { dateTime ->
+            val date = dateTime.date.toString()
+            val hour = dateTime.hour.toString().padStart(2, '0')
+            val minute = dateTime.minute.toString().padStart(2, '0')
+            "${date}T$hour:$minute"
+        }
+
+@OptIn(ExperimentalTime::class)
+private fun parseLocalDateTime(value: String): Long =
+    LocalDateTime.parse(value.trim()).toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds()
+
+private fun formatInterval(milliseconds: Long): String {
+    var remaining = milliseconds
+    val days = remaining / 86_400_000L
+    remaining %= 86_400_000L
+    val hours = remaining / 3_600_000L
+    remaining %= 3_600_000L
+    val minutes = remaining / 60_000L
+    remaining %= 60_000L
+    val seconds = remaining / 1_000L
+    val millis = remaining % 1_000L
+    return buildList {
+        if (days > 0) add("$days 天")
+        if (hours > 0) add("$hours 小时")
+        if (minutes > 0) add("$minutes 分钟")
+        if (seconds > 0) add("$seconds 秒")
+        if (millis > 0) add("$millis 毫秒")
+        if (isEmpty()) add("0 毫秒")
+    }.joinToString(" ")
+}
+
+private fun snapshotRules(rules: List<Rule>): List<Rule> =
+    rules.map { it.copy(targets = it.targets.toSet()) }

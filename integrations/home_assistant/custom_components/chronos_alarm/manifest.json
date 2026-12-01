@@ -1,0 +1,11 @@
+{
+  "domain": "chronos_alarm",
+  "name": "Ackbell Alarm",
+  "version": "1.0.0",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/4o4E/Chronos/tree/main/integrations/home_assistant",
+  "dependencies": ["http", "script"],
+  "iot_class": "local_push",
+  "requirements": []
+}

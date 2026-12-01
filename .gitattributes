@@ -1,0 +1,4 @@
+app/* linguist-documentation=false
+app/* linguist-vendored
+gradlew text eol=lf
+*.sh text eol=lf

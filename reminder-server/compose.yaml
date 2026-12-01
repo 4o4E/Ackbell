@@ -1,0 +1,10 @@
+services:
+  reminders:
+    image: ghcr.io/4o4e/ackbell:latest
+    restart: unless-stopped
+    environment:
+      CHRONOS_TOKEN: "${CHRONOS_TOKEN:?Set CHRONOS_TOKEN in .env}"
+    ports:
+      - "${ACKBELL_BIND_ADDRESS:-127.0.0.1}:${ACKBELL_PORT:-8080}:8080"
+    volumes:
+      - ./reminder-data:/data

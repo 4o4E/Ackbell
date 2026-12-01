@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ackbell Alarm",
+        "description": "Choose the Home Assistant scripts that this integration may execute.",
+        "data": {
+          "allowed_scripts": "Allowed scripts"
+        }
+      }
+    },
+    "error": {
+      "invalid_script": "Every selected entity must be an existing script"
+    },
+    "abort": {
+      "single_instance_allowed": "Only one Ackbell Alarm configuration is supported"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Allowed scripts",
+        "description": "Only selected script entities can be triggered by phone snapshots.",
+        "data": {
+          "allowed_scripts": "Allowed scripts"
+        }
+      }
+    },
+    "error": {
+      "invalid_script": "Every selected entity must be an existing script"
+    }
+  }
+}

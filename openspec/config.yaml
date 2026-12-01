@@ -1,0 +1,22 @@
+schema: spec-driven
+
+context: |
+  Language: zh-CN
+  All artifacts must be written in zh-CN.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+rules:
+  proposal:
+    - 明确区分已确认需求与待审批业务或架构选择。
+  design:
+    - 数据库 schema 变更必须列出迁移与数据保留方案，并经用户确认。
+    - 手机离线响铃不得依赖网络或 Home Assistant。
+  tasks:
+    - 用户确认设计之后才生成实施清单并启动开发。
+    - 开发子代理使用 Luna，不得创建下级子代理，由主代理管理共享接口。
+operations:
+  apply:
+    guidance:
+      - 先读仓库根 README.md 和 docs/decisions.md；本机已有过程记录时参阅 .workspace/WORKLOG.md。
+      - 未经用户确认不得实施功能、修改数据库或部署 HA 集成。
+      - 子代理完成后由主代理统一构建、审查和实际验收。

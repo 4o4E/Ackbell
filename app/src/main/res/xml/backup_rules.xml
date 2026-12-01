@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- HA 认证材料仅在当前设备使用，不能导出到云备份。 -->
+    <exclude domain="sharedpref" path="ha_connection_keystore.xml" />
+    <exclude domain="sharedpref" path="reminder_connection.xml" />
+    <exclude domain="database" path="reminder-cache.db" />
+</full-backup-content>
