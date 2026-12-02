@@ -10,7 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
+import chronos.reminders.ui.AckbellTheme
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -31,11 +31,11 @@ private val stories=listOf(
     Story("日期调整","这周临时晚起，但午饭、午休、运动和睡觉的通知时间不变。","同一区间只选一种调整。推迟 10 分钟后首页起床时间变成 08:50；区间结束恢复 08:40。"),
     Story("提醒收件箱","回看一天的四条通知。比如先看运动提醒，运动结束再点已读。","打开详情不算已读；标记已读只处理这一次，取消已读仍是原记录。起床闹钟不进入收件箱。"),
     Story("提醒规则","分别决定午饭、午休结束、运动和睡觉的通知在哪些设备出现。","每条通知至少保留一台设备。改变一条的接收设备，不影响其他通知或已经发生的记录。"),
-    Story("新建闹钟","新建 08:40 工作日起床闹钟，选「开电脑」，提前 5 分钟执行。","点钟面选时分；重复规则三选一。点铃声行修改，点静音键直接清除铃声。振动独立。"),
+    Story("新建闹钟","新建 08:40 工作日起床闹钟，输入开机时间与响铃相差多少分钟。","点钟面选时分；重复规则三选一。点铃声行修改，点静音键直接清除。输入负数提前、正数延后，0 与闹钟同时执行。"),
     Story("设置","首次连接 Ackbell，或检查已经配置的后端地址。","手机只填 Ackbell 地址、令牌、设备名称。HA 凭证只留在后端。这里的连接只改变展厅示例。"),
     Story("明天晚起","把明天 08:40 的闹钟推迟 10 分钟，观察已关联的开机安排。","切换在线与离线场景后保存。离线先改手机；后端收到同一版规则后替换旧时间。已同步不等于电脑已开机。")
 )
-private val baseline=Story("现版对照","对照已交付的提醒页，检查新设计是否遗漏连接、规则或历史操作。","这里运行现版组件，保留原来的 Material 3 样式。使用独立示例数据，不改变设计故事的状态。")
+private val baseline=Story("提醒页对照","对照已交付的提醒页，检查新设计是否遗漏连接、规则或历史操作。","显示提醒页的真实组件，跟随展厅主题；示例数据与设计故事隔离。")
 private val devices=listOf(Device("phone","手机"),Device("desk","工作电脑"))
 private data class Plan(val id:String,val name:String,val time:String,val message:String)
 private val wake=Plan("wake","起床","08:40","工作日按时响铃；只联动预先关联的家居任务。")
@@ -58,7 +58,6 @@ private class Exhibit: ReminderControl {
     override suspend fun saveRules(version:Long,rules:List<Rule>){validateRules(rules);require(version==view.value.version);view.value=view.value.copy(version=version+1,rules=rules)}
     override suspend fun mark(item:Item,read:Boolean){view.value=view.value.copy(items=view.value.items.map{if(it==item) applyAction(it,Action("demo",it.ruleId,it.at,it.generation,read)) else it})}
 }
-private val ink=Color(0xff1b3937); private val mist=Color(0xffedf3ed)
 private val colors @Composable get()=MaterialTheme.colorScheme
 @Composable private fun Label(s:String){Text(s,color=colors.primary,fontSize=12.sp,fontWeight=FontWeight.SemiBold,letterSpacing=1.sp)}
 @Composable private fun Pill(s:String,selected:Boolean,click:()->Unit){
@@ -80,14 +79,13 @@ private val colors @Composable get()=MaterialTheme.colorScheme
                                     onExpand:()->Unit,onToggle:(Boolean)->Unit,onEdit:()->Unit){
     val alarm=plan==wake
     val shape=RoundedCornerShape(20.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(if(alarm) colors.primary else colors.surface)){
-        val text=if(alarm) colors.onPrimary else colors.onSurface
+    Column(Modifier.fillMaxWidth().clip(shape).background(if(alarm) colors.primaryContainer else colors.surface)){
+        val text=if(alarm) colors.onPrimaryContainer else colors.onSurface
         Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).semantics {stateDescription=if(expanded)"已展开" else "已收起"}.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
             Text(time,color=text,fontSize=27.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.width(88.dp))
             Column(Modifier.weight(1f)){Text(plan.name,color=text,fontSize=17.sp,fontWeight=FontWeight.Medium);Text(if(alarm)"闹钟 · 工作日" else "通知",color=text.copy(alpha=.8f),fontSize=12.sp)}
             Icon(painterResource(Res.drawable.expand_more),null,Modifier.padding(end=8.dp).size(24.dp).rotate(if(expanded) 180f else 0f),tint=text)
-            Switch(enabled,onToggle,modifier=Modifier.semantics {contentDescription="${plan.name}开关"},
-                colors=SwitchDefaults.colors(checkedTrackColor=if(alarm) colors.onPrimary else colors.primary,checkedThumbColor=if(alarm) colors.primary else colors.onPrimary))
+            Switch(enabled,onToggle,modifier=Modifier.semantics {contentDescription="${plan.name}开关"})
         }
         if(expanded) Column(Modifier.fillMaxWidth().background(colors.surface).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(plan.message,fontSize=14.sp);Text(detail,color=colors.primary,fontSize=14.sp)
@@ -110,11 +108,10 @@ private val colors @Composable get()=MaterialTheme.colorScheme
  val current=if(comparing) baseline else stories[story]
  val exhibit=remember{Exhibit()}
  val prototype=remember { AlarmPrototype() }
- val scheme=if(dark) darkColorScheme(primary=Color(0xffa4d4c3),onPrimary=ink,background=Color(0xff142120),surface=Color(0xff20302e),surfaceVariant=Color(0xff354641),onSurface=Color(0xffe0eee7),onSurfaceVariant=Color(0xffd1ded7)) else lightColorScheme(primary=Color(0xff327064),onPrimary=Color.White,background=mist,surface=Color(0xfffcfdf9),surfaceVariant=Color(0xffe3ece4),onSurface=ink,onSurfaceVariant=Color(0xff43645b))
- MaterialTheme(colorScheme=scheme){Surface(color=colors.background,contentColor=colors.onSurface){Row(Modifier.fillMaxSize()){
+ AckbellTheme(darkMode=dark){Surface(color=colors.background,contentColor=colors.onBackground){Row(Modifier.fillMaxSize()){
    Column(Modifier.width(224.dp).fillMaxHeight().background(colors.surface).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
     Spacer(Modifier.height(12.dp));Label("ACKBELL  /  01");Text("界面展厅",fontSize=27.sp,fontWeight=FontWeight.SemiBold);Spacer(Modifier.height(18.dp))
-    stories.forEachIndexed{i,s->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if(!comparing && story==i) colors.surfaceVariant else Color.Transparent).clickable{story=i;comparing=false;detail=null}.padding(10.dp)){Text("0${i+1}",color=colors.primary,fontSize=13.sp);Spacer(Modifier.width(10.dp));Text(s.title,fontSize=15.sp)}}
+    stories.forEachIndexed{i,s->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(if(!comparing && story==i) Modifier.background(colors.surfaceVariant) else Modifier).clickable{story=i;comparing=false;detail=null}.padding(10.dp)){Text("0${i+1}",color=colors.primary,fontSize=13.sp);Spacer(Modifier.width(10.dp));Text(s.title,fontSize=15.sp)}}
     HorizontalDivider(Modifier.padding(vertical=8.dp))
     Label("使用场景");Text(current.scenario,fontSize=14.sp,lineHeight=21.sp)
     Spacer(Modifier.height(4.dp));Label("操作逻辑");Text(current.logic,fontSize=14.sp,lineHeight=21.sp)
@@ -124,7 +121,7 @@ private val colors @Composable get()=MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Label(if(comparing) "已发布  /  Material 3" else "PRISM  /  视觉提案");Text(current.title,fontWeight=FontWeight.SemiBold,fontSize=21.sp)};Pill(if(narrow)"手机宽度" else "桌面宽度",false){narrow=!narrow};Spacer(Modifier.width(8.dp));Pill(if(dark)"深色" else "浅色",false){dark=!dark}}
     Spacer(Modifier.height(12.dp));HorizontalDivider();Spacer(Modifier.height(10.dp));
     Box(Modifier.widthIn(max=if(narrow) 378.dp else 900.dp).fillMaxWidth().weight(1f)){
-    if(comparing){MaterialTheme(colorScheme=if(dark) darkColorScheme() else lightColorScheme()){ReminderScreen(exhibit)}} else key(story){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    if(comparing){ReminderScreen(exhibit)} else key(story){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
      when(story){0->{
         Label("工作日  /  12 月 2 日");Text("我的安排",fontSize=27.sp,fontWeight=FontWeight.SemiBold)
         for(p in plans){

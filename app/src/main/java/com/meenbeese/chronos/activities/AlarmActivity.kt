@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import chronos.reminders.ui.AckbellTheme
 import com.meenbeese.chronos.services.AlarmRingingService
 
 class AlarmActivity : ComponentActivity() {
@@ -20,7 +21,7 @@ class AlarmActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         label.value = intent.getStringExtra(EXTRA_LABEL).orEmpty()
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) {
+        setContent { AckbellTheme { Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(label.value.ifBlank { "闹钟" }, style = MaterialTheme.typography.displaySmall)
                 Spacer(Modifier.height(24.dp))

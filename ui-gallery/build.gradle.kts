@@ -10,6 +10,7 @@ dependencies {
     implementation(compose.material3)
     implementation(compose.components.resources)
     implementation(compose.foundation)
+    testImplementation(kotlin("test"))
 }
 compose.resources { packageOfResClass = "gallery.resources" }
 compose.desktop { application { mainClass = "gallery.GalleryKt" } }

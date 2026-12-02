@@ -3,7 +3,7 @@ package chronos.reminders.desktop
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
+import chronos.reminders.ui.AckbellTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -157,7 +157,7 @@ fun main(args: Array<String>) {
             state = windowState,
             visible = visible.value
         ) {
-            MaterialTheme {
+            AckbellTheme {
                 Column(Modifier.fillMaxSize()) {
                     key(openSequence.intValue) {
                         ReminderScreen(control = client, openItem = openItem.value)

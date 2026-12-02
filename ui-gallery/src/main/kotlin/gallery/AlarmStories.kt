@@ -18,6 +18,14 @@ import java.time.format.DateTimeFormatter
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 private fun LocalTime.clock() = format(clockFormat)
 
+internal fun actionTime(base: LocalTime, offset: Int): String {
+    val minutes = base.hour * 60 + base.minute + offset
+    val day = when { minutes < 0 -> "前一天 "; minutes >= 24 * 60 -> "次日 "; else -> "" }
+    return day + base.plusMinutes(offset.toLong()).clock()
+}
+
+internal fun parseActionOffset(text: String) = text.toIntOrNull()?.takeIf { it in -1439..1439 }
+
 // State belongs to the exhibit; no credential, clock or HA action leaves this process.
 internal class AlarmPrototype {
     var rule by mutableStateOf("工作日")
@@ -26,7 +34,7 @@ internal class AlarmPrototype {
     var sound by mutableStateOf("系统闹钟铃声")
     var vibrate by mutableStateOf(true)
     var base by mutableStateOf(LocalTime.of(8, 40))
-    var lead by mutableIntStateOf(5)
+    var offsetMinutes by mutableIntStateOf(-5)
     var linked by mutableStateOf(true)
     var endpoint by mutableStateOf("")
     var device by mutableStateOf("手机")
@@ -61,7 +69,8 @@ internal class AlarmPrototype {
     var picking by remember { mutableStateOf(false) }
     var vibrate by remember { mutableStateOf(p.vibrate) }
     var linked by remember { mutableStateOf(p.linked) }
-    var lead by remember { mutableIntStateOf(p.lead) }
+    var offsetText by remember { mutableStateOf(p.offsetMinutes.toString()) }
+    val offset = parseActionOffset(offsetText)
     val time = LocalTime.of(clock.hour, clock.minute)
     Section("响铃时间") { TimePicker(clock, Modifier.align(Alignment.CenterHorizontally), layoutType = TimePickerLayoutType.Vertical) }
     Section("重复") {
@@ -79,13 +88,18 @@ internal class AlarmPrototype {
     }
     Section("关联动作") {
         ListItem(headlineContent = { Text("书房电脑开机") }, supportingContent = { Text("后端提供的动作") }, trailingContent = { Checkbox(linked, { linked = it }) })
-        if (linked) { Segments(listOf("同时", "提前 5 分", "提前 10 分"), listOf("同时", "提前 5 分", "提前 10 分")[lead/5]) { lead = listOf("同时", "提前 5 分", "提前 10 分").indexOf(it)*5 }; Text("计划开机　${time.minusMinutes(lead.toLong()).clock()}") }
+        if (linked) {
+            OutlinedTextField(offsetText, { offsetText = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("相对响铃时间") }, suffix = { Text("分钟") }, isError = offset == null,
+                supportingText = { Text(if (offset == null) "请输入 -1439 至 1439 的整数" else "负数提前，正数延后，0 表示同时") })
+            if (offset != null) Text("计划开机　${actionTime(time, offset)}")
+        }
     }
     Button(onClick = {
-        p.base=time; p.linked=linked; p.lead=lead; p.sound=sound; p.vibrate=vibrate
+        p.base=time; p.linked=linked; if (linked) p.offsetMinutes=requireNotNull(offset); p.sound=sound; p.vibrate=vibrate
         p.rule=rule; p.days=days.toList(); p.dateMillis=date.selectedDateMillis ?: p.dateMillis
         saved()
-    }, enabled = rule != "每周" || days.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("保存并预览联动") }
+    }, enabled = (rule != "每周" || days.isNotEmpty()) && (!linked || offset != null), modifier = Modifier.fillMaxWidth()) { Text("保存并预览联动") }
     if (picking) SimpleChoices("选择铃声", listOf("系统闹钟铃声", "晨光", "无铃声"), { picking=false }) { sound=it; picking=false }
     if (calendar) DatePickerDialog(onDismissRequest={calendar=false}, confirmButton={TextButton({calendar=false}){Text("完成")}}){ DatePicker(date) }
 }
@@ -115,6 +129,6 @@ internal class AlarmPrototype {
     var network by remember { mutableStateOf("在线") }; var localDelay by remember { mutableIntStateOf(0) }; var remoteDelay by remember { mutableIntStateOf(0) }
     val applied = localDelay == remoteDelay
     Section("明天 · 起床闹钟") { Text(p.base.plusMinutes(localDelay.toLong()).clock(), style=MaterialTheme.typography.displayMedium); Text("平时 ${p.base.clock()}"); Button({ localDelay=if(localDelay==0) 10 else 0; if(network=="在线") remoteDelay=localDelay }) { Text(if(localDelay==0) "仅明天推迟 10 分钟" else "恢复平时时间") } }
-    Section("后端安排") { Text(if(applied) "已同步" else "本机已保存 · 待同步",style=MaterialTheme.typography.titleLarge); Text(if(p.linked) "书房电脑开机　${p.base.plusMinutes((remoteDelay-p.lead).toLong()).clock()}" else "未关联家居动作"); if(!applied) Text("后端仍按上次保存的时间执行。") }
+    Section("后端安排") { Text(if(applied) "已同步" else "本机已保存 · 待同步",style=MaterialTheme.typography.titleLarge); Text(if(p.linked) "书房电脑开机　${actionTime(p.base.plusMinutes(remoteDelay.toLong()), p.offsetMinutes)}" else "未关联家居动作"); if(!applied) Text("后端仍按上次保存的时间执行。") }
     Section("展厅条件") { Segments(listOf("在线", "离线"),network) { network=it; if(it=="在线") remoteDelay=localDelay }; Text("此处仅预览规则同步，不连接设备。") }
 }
