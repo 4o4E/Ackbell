@@ -2,31 +2,14 @@
 
 Standalone Ktor/JVM service implementing the shared `chronos.reminders` wire protocol. It stores the editable authoritative configuration in YAML and durable schedule/history/action state in SQLite. No push service or production credentials are required.
 
-## Docker Compose
+## Build the Docker image
 
-**部署**（Linux 服务器）：下载本目录的 `compose.yaml` 到独立部署目录。默认拉取 `ghcr.io/4o4e/ackbell:latest`；要固定版本可使用对应的 `vX.Y.Z` 标签。部署机不需要 Java、Gradle 或 Android SDK。
-
-可选：从源码自行构建同名镜像（从仓库根目录运行；Windows 用 `gradlew.bat`）：
+For deployment with the published image, see the [root Compose instructions](../README.md#部署提醒服务). To build the same image from source, run these commands at the repository root (on Windows use `gradlew.bat`):
 
 ```sh
 ./gradlew :reminder-server:installDist
 docker build -t ghcr.io/4o4e/ackbell:latest -f reminder-server/Dockerfile reminder-server/build/install/reminder-server
 ```
-
-首次部署，在 `compose.yaml` 所在目录运行：
-
-```sh
-# 创建仅部署用户可读写的 .env；已有文件时拒绝覆盖。
-(umask 077; set -C; printf 'CHRONOS_TOKEN=%s\n' "$(openssl rand -hex 32)" > .env)
-sudo install -d -m 0700 -o 1000 -g 1000 reminder-data
-docker compose up -d
-```
-
-默认只监听宿主机 `127.0.0.1:8080`，适合由同机反向代理提供 HTTPS。要让手机和 Windows 在可信局域网直连，在 `.env` 增加 `ACKBELL_BIND_ADDRESS=服务器的局域网IP`（换成实际 IP），再执行 `docker compose up -d`；可用 `ACKBELL_PORT` 更改宿主机端口。不要把明文 HTTP 暴露到公网。
-
-客户端填写服务**根地址**（如 `https://提醒服务域名` 或 `http://192.168.1.10:8080`）、同一个 `CHRONOS_TOKEN` 的值和设备名称。手机不要填写 `localhost`，token 前不用加 `Bearer`。该 token 可读写全部提醒；轮换时更新 `.env`，重新执行 `docker compose up -d`，然后在各设备更新 token。
-
-`./reminder-data/` 保存 `reminders.yaml`、SQLite 及其日志，重建容器复用原目录。迁移时先 `docker compose stop`，备份整个目录；`.env` 作为凭证单独保管。
 
 ## Run without Docker
 

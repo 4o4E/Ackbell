@@ -14,7 +14,6 @@ reminder-*/build/
 reminder-data/
 reminder-desktop/native/**/bin/
 reminder-desktop/native/**/obj/
-/reminder-server/.env
 /.workspace/
 /ui-gallery/build/
 .env

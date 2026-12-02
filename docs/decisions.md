@@ -28,7 +28,7 @@
 
 - **Ackbell** 的独立 Android 宿主使用 Kotlin/Compose，Chronos 仅作行为参考。保留已实现的工作日计算、日期调整与家居协议；秒表与倒计时不在产品范围内。普通提醒的时间调度不属于倒计时。多端提醒共享 KMP 规则与 Compose 界面，Windows 使用原生系统通知。Android 的 dev 与 release 共用包名与签名，旧 debug 包独立保留。
 - Ktor 后端用 `reminders.yaml` 存规则和目标设备；文件与图形编辑器共享配置版本，发生冲突时拒绝覆盖。SQLite 存服务端历史与同步状态；客户端另用本地 Room 存规则副本和待上传操作，不把普通提醒写进手机闹钟库。
-- 后端用 Docker Compose 部署，`CHRONOS_TOKEN` 由环境注入；客户端填服务根地址、同一个 token 和各自的设备名称。规则和历史挂载到宿主机，独立于容器升级。详见[部署与鉴权](../reminder-server/README.md#docker-compose)。
+- 后端用 Docker Compose 部署，`CHRONOS_TOKEN` 由环境注入；客户端填服务根地址、同一个 token 和各自的设备名称。规则和历史挂载到宿主机，独立于容器升级。详见[部署提醒服务](../README.md#部署提醒服务)。
 - 仓库根目录即 Gradle Kotlin DSL 多模块项目。长期决定随 `docs/` 入库；变更设计与验收场景在 OpenSpec；本机配置说明、过程记录与测试材料只放在被 Git 忽略的 `.workspace/`。真机验收使用获授权的小米平板，隔离验证不等于生产家居联动已验证。
 
 ## 界面：已确认的预览要求，不是已发布页面

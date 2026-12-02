@@ -33,7 +33,7 @@ HA 拒绝超过当前时刻 30 天加 5 分钟容差的 coverage，避免已认�
 
 前提：Home Assistant Core 2026.10.4（Python 3.14.2 或兼容发行构建）、隔离配置目录、一个用于验证的无副作用脚本实体。测试不得连接用户生产 HA、巴法云或 WOL。
 
-1. 将 `custom_components/chronos_alarm` 整目录复制到隔离配置目录的 `custom_components/chronos_alarm/`。不要把 HA 配置/令牌放进本仓库。
+1. 将仓库中的 [chronos_alarm 集成目录](../integrations/home_assistant/custom_components/chronos_alarm) 整目录复制到隔离配置目录的 `custom_components/chronos_alarm/`。不要把 HA 配置/令牌放进本仓库。
 2. 重启隔离 HA，在 **设置 → 设备与服务 → 添加集成** 搜索 **Ackbell Alarm**。
 3. 在集成选项中勾选明确用于验收的 `script.*` 实体。集成拒绝不在该允许列表中的实体。修改允许列表后重新载入集成。
 4. 为隔离实例生成专用的 HA Long-Lived Access Token；只临时传入环境变量，不写入仓库或工作区文件。Android 地址可配置 HTTPS 或用户明确选择的局域网 HTTP；HTTPS 推荐。HTTP 会使 Authorization Bearer Token 在网络中明文传输，不要在公共网络使用。Android 偏好文件由 Keystore 加密并应从云备份/设备迁移排除。
