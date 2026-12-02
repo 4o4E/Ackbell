@@ -6,6 +6,7 @@
 - [提醒服务](reminder-server.md)：镜像构建、YAML 规则、同步接口、持久化及验收。
 - [Windows 客户端](windows.md)：构建免安装包、托盘和系统通知、实机验证及卸载清理。
 - [Home Assistant 集成](home-assistant.md)：脚本允许列表、同步协议及隔离实例验证。
+- [项目级 OpenSpec 技能](../.agents/skills/)用于创建、实施和归档变更；OMP 的 `/opsx-*` 命令定义单独保存在 [`.omp/commands/`](../.omp/commands/)。
 
 ## Android 构建与验证
 
