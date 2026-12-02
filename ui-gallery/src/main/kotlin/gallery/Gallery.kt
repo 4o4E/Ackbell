@@ -30,7 +30,10 @@ private val stories=listOf(
     Story("一天的安排","从早上起床到晚上睡觉，在同一页查看一条闹钟和四条通知。","点卡片展开或收起详情；右侧开关只控制这一项以后的触发，不改变历史已读状态。"),
     Story("日期调整","这周临时晚起，但午饭、午休、运动和睡觉的通知时间不变。","同一区间只选一种调整。推迟 10 分钟后首页起床时间变成 08:50；区间结束恢复 08:40。"),
     Story("提醒收件箱","回看一天的四条通知。比如先看运动提醒，运动结束再点已读。","打开详情不算已读；标记已读只处理这一次，取消已读仍是原记录。起床闹钟不进入收件箱。"),
-    Story("提醒规则","分别决定午饭、午休结束、运动和睡觉的通知在哪些设备出现。","每条通知至少保留一台设备。改变一条的接收设备，不影响其他通知或已经发生的记录。")
+    Story("提醒规则","分别决定午饭、午休结束、运动和睡觉的通知在哪些设备出现。","每条通知至少保留一台设备。改变一条的接收设备，不影响其他通知或已经发生的记录。"),
+    Story("新建闹钟","新建 08:40 工作日起床闹钟，选「开电脑」，提前 5 分钟执行。","点钟面选时分；重复规则三选一。点铃声行修改，点静音键直接清除铃声。振动独立。"),
+    Story("设置","首次连接 Ackbell，或检查已经配置的后端地址。","手机只填 Ackbell 地址、令牌、设备名称。HA 凭证只留在后端。这里的连接只改变展厅示例。"),
+    Story("明天晚起","把明天 08:40 的闹钟推迟 10 分钟，观察已关联的开机安排。","切换在线与离线场景后保存。离线先改手机；后端收到同一版规则后替换旧时间。已同步不等于电脑已开机。")
 )
 private val baseline=Story("现版对照","对照已交付的提醒页，检查新设计是否遗漏连接、规则或历史操作。","这里运行现版组件，保留原来的 Material 3 样式。使用独立示例数据，不改变设计故事的状态。")
 private val devices=listOf(Device("phone","手机"),Device("desk","工作电脑"))
@@ -106,6 +109,7 @@ private val colors @Composable get()=MaterialTheme.colorScheme
  val targets=targetSets[selected.id] ?: defaultTargets
  val current=if(comparing) baseline else stories[story]
  val exhibit=remember{Exhibit()}
+ val prototype=remember { AlarmPrototype() }
  val scheme=if(dark) darkColorScheme(primary=Color(0xffa4d4c3),onPrimary=ink,background=Color(0xff142120),surface=Color(0xff20302e),surfaceVariant=Color(0xff354641),onSurface=Color(0xffe0eee7),onSurfaceVariant=Color(0xffd1ded7)) else lightColorScheme(primary=Color(0xff327064),onPrimary=Color.White,background=mist,surface=Color(0xfffcfdf9),surfaceVariant=Color(0xffe3ece4),onSurface=ink,onSurfaceVariant=Color(0xff43645b))
  MaterialTheme(colorScheme=scheme){Surface(color=colors.background,contentColor=colors.onSurface){Row(Modifier.fillMaxSize()){
    Column(Modifier.width(224.dp).fillMaxHeight().background(colors.surface).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -150,6 +154,9 @@ private val colors @Composable get()=MaterialTheme.colorScheme
             }
         };Text("至少保留一台设备",fontSize=13.sp,color=colors.onSurfaceVariant) }
      }
+     4 -> AlarmEditorStory(prototype) { story=6 }
+     5 -> SettingsStory(prototype)
+     6 -> LateWakeStory(prototype)
      }
     }}}
    }
