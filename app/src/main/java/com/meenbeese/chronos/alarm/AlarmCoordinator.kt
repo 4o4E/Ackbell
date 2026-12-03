@@ -2,6 +2,7 @@ package com.meenbeese.chronos.alarm
 
 import android.content.Context
 import androidx.room.withTransaction
+import androidx.room.Room
 import com.meenbeese.chronos.data.AlarmData
 import com.meenbeese.chronos.data.toData
 import com.meenbeese.chronos.data.toEntity
@@ -19,9 +20,8 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
 
-class AlarmCoordinator private constructor(context: Context) {
+class AlarmCoordinator private constructor(context: Context, private val database: AlarmDatabase, private val live: Boolean) {
     private val context = context.applicationContext
-    private val database = AlarmDatabase.getDatabase(this.context)
     private val dao = database.alarmDao()
     private val holidays = HolidayRepository(this.context, dao)
 
@@ -186,7 +186,7 @@ class AlarmCoordinator private constructor(context: Context) {
             restored.forEach { dao.putOutbox(outboxFor(it, deleted = false)) }
             oldAlarms.map { it.id }
         }
-        replacedIds.forEach { AlarmScheduler.cancel(context, it) }
+        if (live) replacedIds.forEach { AlarmScheduler.cancel(context, it) }
         refresh()
         enqueueSync()
     }
@@ -200,7 +200,7 @@ class AlarmCoordinator private constructor(context: Context) {
             dao.deleteAlarmLinks(id)
             dao.putOutbox(SyncOutboxEntity(id, revision, true, coverageBoundary(), "PENDING"))
         }
-        AlarmScheduler.cancel(context, id)
+        if (live) AlarmScheduler.cancel(context, id)
         enqueueSync()
     }
 
@@ -310,6 +310,7 @@ class AlarmCoordinator private constructor(context: Context) {
     }
 
     suspend fun refresh() {
+        if (!live) return
         val calendar = holidays.load()
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
@@ -550,7 +551,7 @@ class AlarmCoordinator private constructor(context: Context) {
 
     private fun coverageBoundary(): Long = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
 
-    private fun enqueueSync() = AlarmSync.enqueue(context)
+    private fun enqueueSync() { if (live) AlarmSync.enqueue(context) }
 
     private fun parseDate(value: String): LocalDate = try {
         LocalDate.parse(value)
@@ -565,8 +566,12 @@ class AlarmCoordinator private constructor(context: Context) {
         @Volatile private var instance: AlarmCoordinator? = null
 
         fun get(context: Context): AlarmCoordinator = instance ?: synchronized(this) {
-            instance ?: AlarmCoordinator(context).also { instance = it }
+            instance ?: AlarmCoordinator(context, AlarmDatabase.getDatabase(context), live = true).also { instance = it }
         }
+
+        internal fun sandbox(context: Context): AlarmCoordinator = AlarmCoordinator(
+            context, Room.inMemoryDatabaseBuilder(context.applicationContext, AlarmDatabase::class.java).build(), live = false
+        )
     }
 }
 

@@ -17,4 +17,3 @@ dependencyResolutionManagement {
 rootProject.name = "Ackbell"
 include(":app")
 include(":reminder-core", ":reminder-client", ":reminder-ui", ":reminder-server", ":reminder-desktop")
-include(":ui-gallery")

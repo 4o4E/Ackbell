@@ -15,7 +15,6 @@ reminder-data/
 reminder-desktop/native/**/bin/
 reminder-desktop/native/**/obj/
 /.workspace/
-/ui-gallery/build/
 .env
 .env.*
 !.env.example

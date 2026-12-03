@@ -7,6 +7,7 @@ import chronos.reminders.ui.AckbellTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
@@ -61,18 +62,22 @@ fun main(args: Array<String>) {
         val openItem = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Pair<String, Long>?>(null) }
         val openSequence = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
         val autoStart = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        val openWindowRequest = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
         val runtimeError = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
         val trayState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<DesktopTray?>(null) }
         val launcher = launcherPath()
+        val allowAutoStart = !File(launcher).name.lowercase().let { it == "java.exe" || it == "javaw.exe" }
         val windowState = androidx.compose.runtime.remember { WindowState() }
+        val showWindow: () -> Unit = {
+            visible.value = true
+            windowState.isMinimized = false
+            openWindowRequest.intValue++
+        }
         val handleUiEvent: (BridgeEvent) -> Unit = androidx.compose.runtime.remember(client, mainScope) {
             { event: BridgeEvent ->
                 mainScope.launch {
                     when (event.kind) {
-                        "open" -> {
-                            visible.value = true
-                            windowState.isMinimized = false
-                        }
+                        "open" -> showWindow()
                         "activated" -> {
                             val identity = parseIdentity(event.key)
                             if (identity != null) {
@@ -90,8 +95,7 @@ fun main(args: Array<String>) {
                                 } else if (event.action == "open" && current != null) {
                                     openItem.value = identity
                                     openSequence.intValue++
-                                    visible.value = true
-                                    windowState.isMinimized = false
+                                    showWindow()
                                 }
                             }
                         }
@@ -101,7 +105,6 @@ fun main(args: Array<String>) {
                         }
                         "error" -> {
                             runtimeError.value = event.message ?: "桌面提醒运行失败"
-                            visible.value = true
                         }
                     }
                 }
@@ -120,7 +123,6 @@ fun main(args: Array<String>) {
                         throw error
                     } catch (error: Exception) {
                         runtimeError.value = "桌面提醒启动中无法处理请求：${error.message ?: error::class.simpleName}"
-                        visible.value = true
                     }
                 }
             }
@@ -129,11 +131,9 @@ fun main(args: Array<String>) {
             instanceServer.start()
             val tray = if (SystemTray.isSupported()) {
                 DesktopTray(
-                    onOpen = { visible.value = true; windowState.isMinimized = false },
-                    onExit = {
-                        runtime.stop()
-                        exitApplication()
-                    },
+                    onOpen = showWindow,
+                    onExit = { exitApplication() },
+                    allowAutoStart = allowAutoStart,
                     isAutoStart = { autoStart.value },
                     setAutoStart = { runtime.setAutoStart(it) }
                 ).also {
@@ -157,6 +157,12 @@ fun main(args: Array<String>) {
             state = windowState,
             visible = visible.value
         ) {
+            LaunchedEffect(openWindowRequest.intValue, visible.value) {
+                if (visible.value && openWindowRequest.intValue != 0) {
+                    window.toFront()
+                    window.requestFocus()
+                }
+            }
             AckbellTheme {
                 Column(Modifier.fillMaxSize()) {
                     key(openSequence.intValue) {
@@ -303,6 +309,7 @@ private class DesktopRuntime(
 private class DesktopTray(
     private val onOpen: () -> Unit,
     private val onExit: () -> Unit,
+    private val allowAutoStart: Boolean,
     private val isAutoStart: () -> Boolean,
     private val setAutoStart: (Boolean) -> Unit
 ) {
@@ -313,7 +320,8 @@ private class DesktopTray(
         if (!SystemTray.isSupported()) return
         val popup = PopupMenu()
         popup.add(MenuItem("打开 Ackbell 提醒").apply { addActionListener { onOpen() } })
-        startupItem = CheckboxMenuItem("登录时启动", isAutoStart()).apply {
+        startupItem = CheckboxMenuItem("登录时静默启动", isAutoStart()).apply {
+            isEnabled = allowAutoStart
             addItemListener { setAutoStart(state) }
         }
         popup.add(startupItem)

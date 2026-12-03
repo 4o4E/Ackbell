@@ -70,7 +70,7 @@ internal static class Program
                 return 0;
             }
 
-            if (launcherPath is not null && (!HasAutoStartPreference() || IsAutoStartEnabled()))
+            if (CanRegisterAutoStart(launcherPath) && (!HasAutoStartPreference() || IsAutoStartEnabled()))
                 SetAutoStart(true, launcherPath);
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -107,9 +107,10 @@ internal static class Program
                         break;
                     case "autostart":
                         if (command.Launcher is not null) launcherPath = Path.GetFullPath(command.Launcher);
-                        var enabled = command.Enabled && launcherPath is not null;
-                        SetAutoStart(enabled, launcherPath);
-                        WriteEvent(new Event("autostart", Action: enabled ? "enabled" : "disabled"));
+                        if (command.Enabled && !CanRegisterAutoStart(launcherPath))
+                            throw new InvalidOperationException("Login startup requires the packaged Ackbell launcher");
+                        SetAutoStart(command.Enabled, launcherPath);
+                        WriteEvent(new Event("autostart", Action: command.Enabled ? "enabled" : "disabled"));
                         break;
                     case "status":
                         foreach (var record in Tracked.Values)
@@ -337,6 +338,10 @@ internal static class Program
         catch { return null; }
     }
 
+
+    private static bool CanRegisterAutoStart(string? path) =>
+        path is not null && !string.Equals(Path.GetFileName(path), "java.exe", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(Path.GetFileName(path), "javaw.exe", StringComparison.OrdinalIgnoreCase);
 
     private static bool HasAutoStartPreference()
     {

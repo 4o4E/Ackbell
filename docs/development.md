@@ -2,7 +2,7 @@
 
 日常安装和部署见[用户指南](../README.md)。开发资料按职责划分：
 
-- [产品与架构决定](decisions.md)：本地闹钟、跨设备提醒的边界，以及 Storybook 预览入口。
+- [产品与架构决定](decisions.md)：本地闹钟、跨设备提醒的边界，以及界面测试方式。
 - [提醒服务](reminder-server.md)：镜像构建、YAML 规则、同步接口、持久化及验收。
 - [Windows 客户端](windows.md)：构建免安装包、托盘和系统通知、实机验证及卸载清理。
 - [Home Assistant 集成](home-assistant.md)：脚本允许列表、同步协议及隔离实例验证。
@@ -23,6 +23,8 @@ adb -s <设备序列号> install -r app/build/outputs/apk/debug/app-debug.apk
 adb -s <设备序列号> install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb -s <设备序列号> shell am instrument -w -r com.meenbeese.chronos.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
+
+在普通 **Debug** 包的「设置」连续点版本号五次，打开「调试工具」，并显示应用内浮动按钮。「填充测试数据」加载起床闹钟、临时日期调整、四条提醒规则和通知历史；「清空测试数据」只清空测试区；「退出测试模式」切回正常数据。测试数据在当前进程内有效，不注册系统闹钟、不发通知或连接 HA。`dev` 和 `release` 只显示版本号，不开放调试入口。
 
 本地响铃通过 `AlarmManager.setAlarmClock` 注册，前台服务负责播放和振动，网络同步在解锁后初始化。验证离线响铃时应关闭网络、重启设备，不打开应用，在锁屏状态观察响铃和停止操作；不要用收到后台任务日志代替响铃验证。
 
