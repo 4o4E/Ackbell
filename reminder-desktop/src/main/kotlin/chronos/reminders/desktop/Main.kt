@@ -15,13 +15,14 @@ import androidx.compose.ui.window.application
 import chronos.reminders.Item
 import chronos.reminders.ReminderClient
 import chronos.reminders.ui.ReminderScreen
-import java.awt.CheckboxMenuItem
 import java.awt.Color
-import java.awt.MenuItem
-import java.awt.PopupMenu
+import java.awt.Font
+import java.awt.MouseInfo
 import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.channels.FileChannel
@@ -39,6 +40,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import javax.swing.JCheckBoxMenuItem
+import javax.swing.JDialog
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
+import javax.swing.event.PopupMenuEvent
+import javax.swing.event.PopupMenuListener
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.decodeFromString
@@ -64,7 +71,6 @@ fun main(args: Array<String>) {
         val autoStart = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         val openWindowRequest = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
         val runtimeError = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-        val trayState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<DesktopTray?>(null) }
         val launcher = launcherPath()
         val allowAutoStart = !File(launcher).name.lowercase().let { it == "java.exe" || it == "javaw.exe" }
         val windowState = androidx.compose.runtime.remember { WindowState() }
@@ -101,7 +107,6 @@ fun main(args: Array<String>) {
                         }
                         "autostart" -> {
                             autoStart.value = event.action == "enabled"
-                            trayState.value?.setAutoStartState(autoStart.value)
                         }
                         "error" -> {
                             runtimeError.value = event.message ?: "桌面提醒运行失败"
@@ -137,13 +142,11 @@ fun main(args: Array<String>) {
                     isAutoStart = { autoStart.value },
                     setAutoStart = { runtime.setAutoStart(it) }
                 ).also {
-                    trayState.value = it
                     it.install()
                 }
             } else null
             runtime.start(initialActivation)
             onDispose {
-                trayState.value = null
                 tray?.remove()
                 instanceServer.stop()
                 runtime.stop()
@@ -165,10 +168,10 @@ fun main(args: Array<String>) {
             }
             AckbellTheme {
                 Column(Modifier.fillMaxSize()) {
+                    runtimeError.value?.let { Text(it, Modifier.padding(12.dp)) }
                     key(openSequence.intValue) {
                         ReminderScreen(control = client, openItem = openItem.value)
                     }
-                    runtimeError.value?.let { Text(it, Modifier.padding(12.dp)) }
                 }
             }
         }
@@ -314,22 +317,52 @@ private class DesktopTray(
     private val setAutoStart: (Boolean) -> Unit
 ) {
     private var trayIcon: TrayIcon? = null
-    private var startupItem: CheckboxMenuItem? = null
+    private var menuOwner: JDialog? = null
 
     fun install() {
         if (!SystemTray.isSupported()) return
-        val popup = PopupMenu()
-        popup.add(MenuItem("打开 Ackbell 提醒").apply { addActionListener { onOpen() } })
-        startupItem = CheckboxMenuItem("登录时静默启动", isAutoStart()).apply {
-            isEnabled = allowAutoStart
-            addItemListener { setAutoStart(state) }
+        val owner = JDialog().apply {
+            isUndecorated = true
+            isAlwaysOnTop = true
+            setSize(0, 0)
         }
-        popup.add(startupItem)
-        popup.addSeparator()
-        popup.add(MenuItem("退出").apply { addActionListener { onExit() } })
-        trayIcon = TrayIcon(createTrayImage(), "Ackbell 提醒", popup).apply {
+        menuOwner = owner
+        val menu = JPopupMenu().apply { isLightWeightPopupEnabled = false }
+        val open = JMenuItem("打开 Ackbell 提醒").apply { addActionListener { onOpen() } }
+        val startup = JCheckBoxMenuItem("登录时静默启动").apply {
+            isEnabled = allowAutoStart
+            addActionListener { setAutoStart(isSelected) }
+        }
+        val exit = JMenuItem("退出").apply { addActionListener { onExit() } }
+        // The Windows AWT popup uses legacy text drawing; Swing uses Java2D's Unicode renderer.
+        val labels = open.text + startup.text + exit.text
+        val chinese = Font("Microsoft YaHei UI", Font.PLAIN, open.font.size)
+        if (chinese.canDisplayUpTo(labels) == -1) listOf(open, startup, exit).forEach { it.font = chinese }
+        menu.add(open)
+        menu.add(startup)
+        menu.addSeparator()
+        menu.add(exit)
+        menu.addPopupMenuListener(object : PopupMenuListener {
+            override fun popupMenuWillBecomeVisible(event: PopupMenuEvent) { startup.isSelected = isAutoStart() }
+            override fun popupMenuWillBecomeInvisible(event: PopupMenuEvent) { owner.isVisible = false }
+            override fun popupMenuCanceled(event: PopupMenuEvent) { owner.isVisible = false }
+        })
+        trayIcon = TrayIcon(createTrayImage(), "Ackbell 提醒").apply {
             isImageAutoSize = true
             addActionListener { onOpen() }
+            addMouseListener(object : MouseAdapter() {
+                override fun mouseReleased(event: MouseEvent) {
+                    if (!event.isPopupTrigger && event.button != MouseEvent.BUTTON3) return
+                    val pointer = MouseInfo.getPointerInfo()
+                    val screen = pointer.device.defaultConfiguration.bounds
+                    val size = menu.preferredSize
+                    val x = (pointer.location.x - size.width).coerceAtLeast(screen.x)
+                    val y = (pointer.location.y - size.height).coerceAtLeast(screen.y)
+                    owner.setLocation(x, y)
+                    owner.isVisible = true
+                    menu.show(owner, 0, 0)
+                }
+            })
         }
         SystemTray.getSystemTray().add(trayIcon)
     }
@@ -337,11 +370,9 @@ private class DesktopTray(
     fun remove() {
         trayIcon?.let { SystemTray.getSystemTray().remove(it) }
         trayIcon = null
+        menuOwner?.dispose()
+        menuOwner = null
     }
-    fun setAutoStartState(enabled: Boolean) {
-        java.awt.EventQueue.invokeLater { startupItem?.state = enabled }
-    }
-
     private fun createTrayImage(): BufferedImage = BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB).also { image ->
         val graphics = image.createGraphics()
         try {

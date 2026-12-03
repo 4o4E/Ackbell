@@ -2,6 +2,7 @@ package chronos.reminders.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -119,6 +122,13 @@ fun ReminderScreen(
         }
     }
 
+    if (!view.connected) {
+        FirstConnection(view, busy, error, onBack) { endpoint, token, name ->
+            launchOperation { control.configure(endpoint, token, name) }
+        }
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -166,7 +176,6 @@ fun ReminderScreen(
                             }
                         ) { Text("新增规则") }
                     }
-                    if (!view.connected) Text("连接服务后可创建或同步提醒规则。", style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (view.rules.isEmpty()) {
@@ -279,56 +288,81 @@ fun ReminderScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FirstConnection(
+    view: ClientView,
+    busy: Boolean,
+    error: String?,
+    onBack: (() -> Unit)?,
+    onConfigure: (String, String, String) -> Unit
+) {
+    val uriHandler = LocalUriHandler.current
+    Scaffold(topBar = {
+        if (onBack != null) TopAppBar(
+            title = { Text("Ackbell") },
+            navigationIcon = { TextButton(onClick = onBack) { Text("返回") } }
+        )
+    }) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("开始使用跨设备提醒", style = MaterialTheme.typography.headlineSmall)
+                Text("服务保存提醒规则和已读状态。各设备同步后在本机按时提醒；在任一设备点「已读」，其他设备下次同步后会撤回。")
+                Text("Android 的本地闹钟不需要连接服务。", style = MaterialTheme.typography.bodyMedium)
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("连接 Ackbell 后端", style = MaterialTheme.typography.titleMedium)
+                        Text("请先在服务器部署 Ackbell。使用 Docker Compose 时，访问令牌是服务端 .env 中的 CHRONOS_TOKEN。", style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { uriHandler.openUri("https://github.com/4o4E/Ackbell#部署提醒服务") }) { Text("查看部署说明") }
+                        if (view.device.id.isEmpty()) {
+                            Text("正在读取本机配置…")
+                        } else {
+                            ConnectionFields(view.endpoint, view.device.name, busy, error, onConfigure)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ConnectionCard(view: ClientView, busy: Boolean, onConfigure: (String, String, String) -> Unit) {
-    var endpoint by remember(view.endpoint) { mutableStateOf(view.endpoint) }
-    var token by remember { mutableStateOf("") }
-    var name by remember(view.device.name) { mutableStateOf(view.device.name) }
-    var editing by remember(view.connected) { mutableStateOf(!view.connected) }
+    var editing by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (view.connected) "已连接" else "尚未连接", style = MaterialTheme.typography.titleMedium)
+            Text("已连接", style = MaterialTheme.typography.titleMedium)
             Text("本设备：${view.device.name}", style = MaterialTheme.typography.bodyMedium)
-            Text("规则版本：${view.version}", style = MaterialTheme.typography.bodySmall)
+            Text("服务：${view.endpoint}", style = MaterialTheme.typography.bodySmall)
             view.error?.let { message -> Text(message, color = MaterialTheme.colorScheme.error) }
             if (editing) {
-                OutlinedTextField(
-                    endpoint,
-                    { endpoint = it },
-                    label = { Text("服务地址") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    token,
-                    { token = it },
-                    label = { Text("访问令牌") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false
-                    ),
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(name, { name = it }, label = { Text("本设备名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(
-                    enabled = !busy && endpoint.isNotBlank() && token.isNotBlank() && name.isNotBlank(),
-                    onClick = { onConfigure(endpoint.trim(), token, name.trim()) }
-                ) { Text(if (busy) "连接中…" else "连接并同步") }
-                if (view.connected) TextButton(enabled = !busy, onClick = { editing = false }) { Text("取消") }
+                ConnectionFields(view.endpoint, view.device.name, busy, onConfigure = onConfigure)
+                TextButton(enabled = !busy, onClick = { editing = false }) { Text("取消") }
             } else {
-                Text("服务：${view.endpoint}", style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled = !busy, onClick = { editing = true }) { Text("编辑连接") }
             }
         }
     }
+}
+
+@Composable
+private fun ConnectionFields(initialEndpoint: String, initialName: String, busy: Boolean, error: String? = null,
+                             onConfigure: (String, String, String) -> Unit) {
+    var endpoint by remember(initialEndpoint) { mutableStateOf(initialEndpoint) }
+    var token by remember { mutableStateOf("") }
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    OutlinedTextField(endpoint, { endpoint = it }, label = { Text("后端地址") },
+        placeholder = { Text("http://192.168.1.10:8080") }, enabled = !busy, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(token, { token = it }, label = { Text("访问令牌（Token）") }, enabled = !busy, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(name, { name = it }, label = { Text("本设备名称") }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    Button(enabled = !busy && endpoint.isNotBlank() && token.isNotBlank() && name.isNotBlank(),
+        onClick = { onConfigure(endpoint.trim(), token, name.trim()) }) { Text(if (busy) "连接中…" else "连接并同步") }
 }
 
 @Composable
