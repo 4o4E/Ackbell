@@ -31,6 +31,7 @@ import com.meenbeese.chronos.debug.rememberDebugPanel
 import com.meenbeese.chronos.alarm.AlarmCoordinator
 import com.meenbeese.chronos.db.AlarmSerdes
 import com.meenbeese.chronos.reminders.AndroidReminders
+import com.meenbeese.chronos.reminders.ReminderActivity
 import com.meenbeese.chronos.sync.*
 import com.meenbeese.chronos.ui.screens.AlarmHubScreen
 import kotlinx.coroutines.CancellationException
@@ -82,6 +83,9 @@ class MainActivity : ComponentActivity() {
             } }
             Surface(Modifier.fillMaxSize()) { Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("设置",style=MaterialTheme.typography.headlineMedium)
+                ListItem(headlineContent = { Text("提醒与后端连接") },
+                    supportingContent = { Text(if (reminders.connected) "已连接 · ${reminders.device.name}" else "填写服务地址和访问令牌") },
+                    modifier = Modifier.clickable { startActivity(Intent(this@MainActivity, ReminderActivity::class.java)) })
                 Button({ export.launch("ackbell-alarms.json") }, enabled = sandbox == null) { Text("导出闹钟") }
                 OutlinedButton({ restore.launch(arrayOf("application/json","text/plain")) }, enabled = sandbox == null) { Text("从备份替换闹钟") }
                 OutlinedButton({ startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName)) }) { Text("通知权限") }
@@ -95,6 +99,9 @@ class MainActivity : ComponentActivity() {
             } }
         } else key(incoming, sandbox) {
             AlarmHubScreen(plans=plans, reminderView=reminders, onToggleReminder={ rule, enabled -> action { client.saveRules(reminders.version,reminders.rules.map { if(it.id==rule.id) it.copy(enabled=enabled) else it }) } },
+                onSaveReminder = { snapshot, id, updated ->
+                    client.saveRules(snapshot.version, snapshot.rules.mapNotNull { if (it.id == id) updated else it })
+                },
                 scripts=if (sandbox == null) scripts else emptyList(), haConfigured=sandbox == null && ha!=null, haSettings=ha.takeIf { sandbox == null }, haError=haError.takeIf { sandbox == null },
                 startWithEditor=incoming?.action==AlarmClock.ACTION_SET_ALARM,
                 initialHour=incoming?.getIntExtra(AlarmClock.EXTRA_HOUR,-1)?.takeIf { it in 0..23 }, initialMinute=incoming?.getIntExtra(AlarmClock.EXTRA_MINUTES,-1)?.takeIf { it in 0..59 }, operationError=error,onDismissError={error=null},

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import chronos.reminders.ui.AckbellTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -73,7 +74,7 @@ fun main(args: Array<String>) {
         val runtimeError = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
         val launcher = launcherPath()
         val allowAutoStart = !File(launcher).name.lowercase().let { it == "java.exe" || it == "javaw.exe" }
-        val windowState = androidx.compose.runtime.remember { WindowState() }
+        val windowState = androidx.compose.runtime.remember { WindowState(size = DpSize(960.dp, 640.dp)) }
         val showWindow: () -> Unit = {
             visible.value = true
             windowState.isMinimized = false

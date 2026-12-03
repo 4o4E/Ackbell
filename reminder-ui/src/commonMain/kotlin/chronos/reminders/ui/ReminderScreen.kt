@@ -3,15 +3,19 @@ package chronos.reminders.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,6 +90,7 @@ fun ReminderScreen(
     var confirmDelete by remember { mutableStateOf<Rule?>(null) }
     var editRulesSnapshot by remember { mutableStateOf<List<Rule>>(emptyList()) }
     var editVersionSnapshot by remember { mutableStateOf<Long?>(null) }
+    var editorSession by remember { mutableStateOf(0) }
     var deleteSnapshot by remember { mutableStateOf<Pair<Long, List<Rule>>?>(null) }
     var consumedOpenItem by remember { mutableStateOf<Pair<String, Long>?>(null) }
 
@@ -98,6 +103,7 @@ fun ReminderScreen(
         }
         if (consumedOpenItem == target) return@LaunchedEffect
         val item = view.items.firstOrNull { it.ruleId == target.first && it.at == target.second } ?: return@LaunchedEffect
+        if (!busy) showRuleEditor = false
         detail = item
         consumedOpenItem = target
     }
@@ -111,6 +117,8 @@ fun ReminderScreen(
             }
         }.sortedByDescending(Item::at)
     }
+    val ruleScroll = rememberLazyListState()
+    val historyScroll = rememberLazyListState()
     fun launchOperation(operation: suspend () -> Unit) {
         if (busy) return
         scope.launch {
@@ -128,6 +136,20 @@ fun ReminderScreen(
         }
     }
 
+    fun openEditor(rule: Rule?) {
+        editingRule = rule
+        editVersionSnapshot = view.version
+        editRulesSnapshot = snapshotRules(view.rules)
+        error = null
+        editorSession++
+        showRuleEditor = true
+    }
+
+    fun closeEditor() {
+        showRuleEditor = false
+        error = null
+    }
+
     if (!view.connected) {
         FirstConnection(view, busy, error, onBack) { endpoint, token, name ->
             launchOperation { control.configure(endpoint, token, name) }
@@ -135,126 +157,123 @@ fun ReminderScreen(
         return
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("跨设备提醒") },
-                navigationIcon = {
-                    if (onBack != null) TextButton(onClick = onBack) { Text("返回") }
+    EditorDrawer(open = showRuleEditor, canClose = !busy, onClose = ::closeEditor, editor = {
+        androidx.compose.runtime.key(editorSession) {
+            ReminderRuleEditor(
+                deviceId = view.device.id,
+                initial = editingRule,
+                devices = view.devices,
+                busy = busy,
+                errorMessage = error,
+                onDismiss = ::closeEditor,
+                onDelete = editingRule?.let { rule ->
+                    {
+                        confirmDelete = rule
+                        deleteSnapshot = view.version to snapshotRules(view.rules)
+                        closeEditor()
+                    }
                 },
-                actions = {
-                    TextButton(enabled = view.connected && !busy, onClick = { launchOperation { control.sync() } }) {
-                        Text(if (busy) "处理中…" else "同步")
+                onSave = { rule ->
+                    val snapshot = editRulesSnapshot
+                    val version = editVersionSnapshot ?: view.version
+                    val newRules = if (editingRule == null) snapshot + rule else snapshot.map { if (it.id == rule.id) rule else it }
+                    launchOperation {
+                        control.saveRules(version, newRules)
+                        closeEditor()
                     }
                 }
             )
         }
-    ) { insets ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item(key = "connection") {
-                ConnectionCard(view, busy, onConfigure = { endpoint, token, name ->
-                    launchOperation { control.configure(endpoint, token, name) }
-                })
-            }
-            if (error != null) {
-                item(key = "operation-error") {
-                    Card(Modifier.fillMaxWidth()) {
-                        Text(error.orEmpty(), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+    }) {
+        Scaffold(topBar = {
+            TopAppBar(
+                title = { Text("跨设备提醒") },
+                navigationIcon = {
+                    if (onBack != null) TextButton(onClick = {
+                        if (showRuleEditor) { if (!busy) closeEditor() } else onBack()
+                    }) { Text("返回") }
+                },
+                actions = {
+                    TextButton(enabled = !busy, onClick = { launchOperation { control.sync() } }) {
+                        Text(if (busy) "处理中…" else "同步")
                     }
                 }
-            }
-            item(key = "rules-header") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            )
+        }) { insets ->
+            val rules: LazyListScope.() -> Unit = {
+                item(key = "connection") {
+                    ConnectionCard(view, busy, onConfigure = { endpoint, token, name ->
+                        launchOperation { control.configure(endpoint, token, name) }
+                    })
+                }
+                if (error != null && !showRuleEditor) {
+                    item(key = "operation-error") {
+                        Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                item(key = "rules-header") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("提醒规则", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                        Button(
-                            enabled = !busy && view.connected,
-                            onClick = {
-                                editingRule = null
-                                editVersionSnapshot = view.version
-                                editRulesSnapshot = snapshotRules(view.rules)
-                                error = null
-                                showRuleEditor = true
-                            }
-                        ) { Text("新增规则") }
+                        Button(enabled = !busy, onClick = { openEditor(null) }) { Text("新增规则") }
                     }
                 }
-            }
-            if (view.rules.isEmpty()) {
-                item(key = "no-rules") {
-                    Text("暂无提醒规则。创建规则后，所选设备会按本地计划提示。", style = MaterialTheme.typography.bodyMedium)
+                if (view.rules.isEmpty()) {
+                    item(key = "no-rules") {
+                        Text("暂无提醒规则。创建规则后，所选设备会按本地计划提示。", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
-            } else {
                 items(view.rules, key = { "rule-${it.id}" }) { rule ->
-                    val versionSnapshot = view.version
-                    val rulesSnapshot = snapshotRules(view.rules)
-                    RuleCard(
-                        rule = rule,
-                        devices = view.devices,
-                        busy = busy,
-                        onToggle = { enabled ->
-                            val updated = rulesSnapshot.map { if (it.id == rule.id) it.copy(enabled = enabled) else it }
-                            launchOperation { control.saveRules(versionSnapshot, updated) }
-                        },
-                        onEdit = {
-                            editingRule = rule.copy(targets = rule.targets.toSet())
-                            editVersionSnapshot = view.version
-                            editRulesSnapshot = snapshotRules(view.rules)
-                            error = null
-                            showRuleEditor = true
-                        },
-                        onDelete = {
-                            confirmDelete = rule
-                            deleteSnapshot = view.version to snapshotRules(view.rules)
-                            error = null
-                        }
-                    )
+                    val zone = TimeZone.currentSystemDefault()
+                    val time = remember(rule.at, zone) { localMinute(rule.at, zone) }
+                    val devices = view.devices.filter { it.id in rule.targets }.joinToString("、") { it.name }
+                    AgendaEntry(AgendaKind.Notification, rule.title, formatClock(time.hour, time.minute),
+                        listOf(formatInterval(rule.interval), formatDate(time.date), devices).filter { it.isNotBlank() }.joinToString(" · "),
+                        rule.enabled, { openEditor(rule) }, { enabled ->
+                            launchOperation { control.saveRules(view.version, view.rules.map { if (it.id == rule.id) it.copy(enabled = enabled) else it }) }
+                        }, interactive = !busy)
                 }
             }
-            item(key = "history-title") {
-                Text("提醒历史（所有设备）", style = MaterialTheme.typography.titleLarge)
-            }
-            item(key = "history-filter") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(filter == HistoryFilter.ALL, { filter = HistoryFilter.ALL }, label = { Text("全部") })
-                    FilterChip(filter == HistoryFilter.UNREAD, { filter = HistoryFilter.UNREAD }, label = { Text("未读") })
-                    FilterChip(filter == HistoryFilter.READ, { filter = HistoryFilter.READ }, label = { Text("已读") })
+            val historyEntries: LazyListScope.() -> Unit = {
+                item(key = "history-title") {
+                    Text("提醒历史（所有设备）", style = MaterialTheme.typography.titleLarge)
                 }
-            }
-            if (history.isEmpty()) {
-                item(key = "empty-history") {
-                    Text(if (filter == HistoryFilter.ALL) "还没有提醒记录。" else "没有符合条件的记录。", style = MaterialTheme.typography.bodyMedium)
+                item(key = "history-filter") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(filter == HistoryFilter.ALL, { filter = HistoryFilter.ALL }, label = { Text("全部") })
+                        FilterChip(filter == HistoryFilter.UNREAD, { filter = HistoryFilter.UNREAD }, label = { Text("未读") })
+                        FilterChip(filter == HistoryFilter.READ, { filter = HistoryFilter.READ }, label = { Text("已读") })
+                    }
                 }
-            } else {
+                if (history.isEmpty()) {
+                    item(key = "empty-history") {
+                        Text(if (filter == HistoryFilter.ALL) "还没有提醒记录。" else "没有符合条件的记录。", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
                 items(history, key = { "${it.ruleId}:${it.at}" }) { item ->
-                    HistoryCard(item, devices = view.devices, onOpen = { detail = item })
+                    HistoryCard(item, devices = view.devices, onOpen = {
+                        if (!busy) { closeEditor(); detail = item }
+                    })
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().padding(insets)) {
+                val padding = PaddingValues(16.dp)
+                val gap = Arrangement.spacedBy(14.dp)
+                if (!showRuleEditor && maxWidth >= 900.dp) {
+                    Row(Modifier.fillMaxSize()) {
+                        LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = ruleScroll,
+                            contentPadding = padding, verticalArrangement = gap, content = rules)
+                        androidx.compose.material3.VerticalDivider()
+                        LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = historyScroll,
+                            contentPadding = padding, verticalArrangement = gap, content = historyEntries)
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize(), state = ruleScroll, contentPadding = padding, verticalArrangement = gap) {
+                        rules()
+                        historyEntries()
+                    }
                 }
             }
         }
-
-    }
-    if (showRuleEditor) {
-        RuleEditorDialog(
-            deviceId = view.device.id,
-            initial = editingRule,
-            devices = view.devices,
-            busy = busy,
-            errorMessage = error,
-            onDismiss = { if (!busy) showRuleEditor = false },
-            onSave = { rule ->
-                val snapshot = editRulesSnapshot
-                val version = editVersionSnapshot ?: view.version
-                val newRules = if (editingRule == null) snapshot + rule else snapshot.map { if (it.id == rule.id) rule else it }
-                launchOperation {
-                    control.saveRules(version, newRules)
-                    showRuleEditor = false
-                }
-            }
-        )
     }
 
     confirmDelete?.let { rule ->
@@ -372,35 +391,6 @@ private fun ConnectionFields(initialEndpoint: String, initialName: String, busy:
         onClick = { onConfigure(endpoint.trim(), token, name.trim()) }) { Text(if (busy) "连接中…" else "连接并同步") }
 }
 
-@Composable
-private fun RuleCard(
-    rule: Rule,
-    devices: List<Device>,
-    busy: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val targetNames = devices.filter { it.id in rule.targets }.joinToString { it.name }.ifBlank { "未选择设备" }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(rule.title, style = MaterialTheme.typography.titleMedium)
-                    Text(localDateTime(rule.at), style = MaterialTheme.typography.bodyMedium)
-                }
-                Switch(checked = rule.enabled, onCheckedChange = onToggle, enabled = !busy)
-            }
-            Text(rule.body, style = MaterialTheme.typography.bodyMedium)
-            Text(formatInterval(rule.interval), style = MaterialTheme.typography.bodySmall)
-            Text("目标：$targetNames", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(enabled = !busy, onClick = onEdit) { Text("编辑") }
-                TextButton(enabled = !busy, onClick = onDelete) { Text("删除") }
-            }
-        }
-    }
-}
 
 private enum class RulePicker { Date, Time }
 private enum class RepeatChoice(val label: String) {
@@ -409,14 +399,15 @@ private enum class RepeatChoice(val label: String) {
 
 @OptIn(ExperimentalTime::class, ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RuleEditorDialog(
+fun ReminderRuleEditor(
     initial: Rule?,
     deviceId: String,
     devices: List<Device>,
     busy: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onSave: (Rule) -> Unit
+    onSave: (Rule) -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     val zone = remember { TimeZone.currentSystemDefault() }
     val initialAt = remember(initial) { initial?.at ?: (Clock.System.now().toEpochMilliseconds() / 60_000 + 1) * 60_000 }
@@ -446,100 +437,95 @@ private fun RuleEditorDialog(
         mutableStateOf(initial?.targets ?: devices.filter { it.id == deviceId }.mapTo(mutableSetOf()) { it.id })
     }
     var validationError by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (initial == null) "新增提醒规则" else "编辑提醒规则") },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(title, { title = it }, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(body, { body = it }, label = { Text("提醒内容") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                Text("提醒时间", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { picker = RulePicker.Date }, enabled = !busy) { Text("日期：${formatDate(date)}") }
-                    OutlinedButton(onClick = { picker = RulePicker.Time }, enabled = !busy) { Text("时间：${formatClock(hour, minute)}") }
-                }
-                Text("重复", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RepeatChoice.entries.forEach { option ->
-                        if (option != RepeatChoice.Keep || initialRepeat == RepeatChoice.Keep) {
-                            FilterChip(selected = choice == option, onClick = { choice = option }, label = { Text(option.label) }, enabled = !busy)
-                        }
-                    }
-                }
-                if (choice == RepeatChoice.Custom) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("每隔") }, enabled = !busy, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                        Box {
-                            OutlinedButton(onClick = { unitMenu = true }, enabled = !busy) { Text(unit.label) }
-                            DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
-                                RepeatUnit.entries.forEach { option ->
-                                    DropdownMenuItem(text = { Text(option.label) }, onClick = { unit = option; unitMenu = false })
-                                }
-                            }
-                        }
-                    }
-                } else if (choice == RepeatChoice.Keep) {
-                    Text(formatInterval(originalInterval), style = MaterialTheme.typography.bodySmall)
-                }
-                Text("接收设备", style = MaterialTheme.typography.titleSmall)
-                if (devices.isEmpty()) Text("尚无已注册设备，请先连接服务并同步设备列表。")
-                devices.forEach { device ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            val current = selectedTargets.value
-                            selectedTargets.value = if (device.id in current) current - device.id else current + device.id
-                        },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = device.id in selectedTargets.value,
-                            onCheckedChange = { checked ->
-                                val current = selectedTargets.value
-                                selectedTargets.value = if (checked) current + device.id else current - device.id
-                            }
-                        )
-                        Text(device.name)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(enabled, { enabled = it })
-                    Text("启用规则")
-                }
-                validationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    EditorForm(
+        title = if (initial == null) "新增提醒规则" else "编辑提醒规则",
+        busy = busy,
+        error = validationError ?: errorMessage,
+        onDismiss = onDismiss,
+        onSave = {
+            val interval = when (choice) {
+                RepeatChoice.Once -> 0L
+                RepeatChoice.Daily -> RepeatUnit.Days.millis
+                RepeatChoice.Weekly -> RepeatUnit.Weeks.millis
+                RepeatChoice.Custom -> repeatMillis(amount, unit)
+                RepeatChoice.Keep -> originalInterval
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy, onClick = {
-                val interval = when (choice) {
-                    RepeatChoice.Once -> 0L
-                    RepeatChoice.Daily -> RepeatUnit.Days.millis
-                    RepeatChoice.Weekly -> RepeatUnit.Weeks.millis
-                    RepeatChoice.Custom -> repeatMillis(amount, unit)
-                    RepeatChoice.Keep -> originalInterval
+            when {
+                title.isBlank() -> validationError = "请填写标题。"
+                interval == null -> validationError = "请填写有效的正整数。"
+                selectedTargets.value.isEmpty() -> validationError = "至少选择一台接收设备。"
+                else -> {
+                    validationError = null
+                    onSave(Rule(
+                        id = initial?.id ?: "reminder-${Clock.System.now().toEpochMilliseconds()}-${kotlin.random.Random.nextLong().toULong().toString(16)}",
+                        title = title.trim(),
+                        body = body.trim(),
+                        at = scheduleMillis(date.atTime(hour, minute), initial?.at, zone),
+                        interval = interval,
+                        targets = selectedTargets.value,
+                        enabled = enabled
+                    ))
                 }
-                when {
-                    title.isBlank() -> validationError = "请填写标题。"
-                    interval == null -> validationError = "请选择重复单位，并填写有效的正整数。"
-                    selectedTargets.value.isEmpty() -> validationError = "至少选择一台接收设备。"
-                    else -> {
-                        val rule = Rule(
-                            id = initial?.id ?: "reminder-${Clock.System.now().toEpochMilliseconds()}-${kotlin.random.Random.nextLong().toULong().toString(16)}",
-                            title = title.trim(),
-                            body = body.trim(),
-                            at = scheduleMillis(date.atTime(hour, minute), initial?.at, zone),
-                            interval = interval,
-                            targets = selectedTargets.value,
-                            enabled = enabled
-                        )
-                        onSave(rule)
+            }
+        }
+    ) {
+        OutlinedTextField(title, { title = it }, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(body, { body = it }, label = { Text("提醒内容") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        Text("提醒时间", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { picker = RulePicker.Date }, enabled = !busy) { Text("日期：${formatDate(date)}") }
+            OutlinedButton(onClick = { picker = RulePicker.Time }, enabled = !busy) { Text("时间：${formatClock(hour, minute)}") }
+        }
+        Text("重复", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RepeatChoice.entries.forEach { option ->
+                if (option != RepeatChoice.Keep || initialRepeat == RepeatChoice.Keep) {
+                    FilterChip(selected = choice == option, onClick = { choice = option }, label = { Text(option.label) }, enabled = !busy)
+                }
+            }
+        }
+        if (choice == RepeatChoice.Custom) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("每隔") }, enabled = !busy, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                Box {
+                    OutlinedButton(onClick = { unitMenu = true }, enabled = !busy) { Text(unit.label) }
+                    DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
+                        RepeatUnit.entries.forEach { option ->
+                            DropdownMenuItem(text = { Text(option.label) }, onClick = { unit = option; unitMenu = false })
+                        }
                     }
                 }
-            }) { Text(if (busy) "保存中…" else "保存") }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } }
-    )
+            }
+        } else if (choice == RepeatChoice.Keep) {
+            Text(formatInterval(originalInterval), style = MaterialTheme.typography.bodySmall)
+        }
+        Text("接收设备", style = MaterialTheme.typography.titleSmall)
+        if (devices.isEmpty()) Text("尚无已注册设备，请先连接服务并同步设备列表。")
+        devices.forEach { device ->
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    val current = selectedTargets.value
+                    selectedTargets.value = if (device.id in current) current - device.id else current + device.id
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = device.id in selectedTargets.value,
+                    onCheckedChange = { checked ->
+                        val current = selectedTargets.value
+                        selectedTargets.value = if (checked) current + device.id else current - device.id
+                    }
+                )
+                Text(device.name)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(enabled, { enabled = it })
+            Text("启用规则")
+        }
+        if (onDelete != null) TextButton(onClick = onDelete, enabled = !busy) { Text("删除提醒规则") }
+    }
     when (picker) {
         RulePicker.Date -> {
             val state = rememberDatePickerState(initialSelectedDateMillis = dateForPicker(date))

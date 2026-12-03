@@ -38,7 +38,7 @@ enum class AgendaKind { Alarm, Notification }
 @Composable
 fun AgendaEntry(kind: AgendaKind, title: String, time: String, subtitle: String, enabled: Boolean,
                 onOpen: () -> Unit, onEnabled: (Boolean) -> Unit, originalTime: String? = null,
-                expanded: Boolean = false, detail: @Composable ColumnScope.() -> Unit = {}) {
+                interactive: Boolean = true) {
     val alarm = kind == AgendaKind.Alarm
     val palette = MaterialTheme.colorScheme
     val accent = if (alarm) palette.primary else palette.tertiary
@@ -49,7 +49,7 @@ fun AgendaEntry(kind: AgendaKind, title: String, time: String, subtitle: String,
         color = palette.surface, border = BorderStroke(1.dp, accent)) {
         Column {
             Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable(onClick = onOpen).heightIn(min = 68.dp).padding(start = 12.dp, end = 8.dp),
+                Row(Modifier.weight(1f).clickable(enabled = interactive, onClick = onOpen).heightIn(min = 68.dp).padding(start = 12.dp, end = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(34.dp).background(accent, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                         Icon(if (alarm) alarmIcon else bellIcon, if (alarm) "闹钟" else "通知", Modifier.size(20.dp), tint = onAccent)
@@ -72,10 +72,8 @@ fun AgendaEntry(kind: AgendaKind, title: String, time: String, subtitle: String,
                 }
                 Switch(enabled, onEnabled, Modifier
                     .then(if (switchHovered) Modifier.background(palette.onSurface.copy(alpha = 0.08f), CircleShape) else Modifier)
-                    .semantics { contentDescription = "$title 启用" }, interactionSource = switchInteraction)
+                    .semantics { contentDescription = "$title 启用" }, enabled = interactive, interactionSource = switchInteraction)
             }
-            if (expanded) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp), content = detail)
         }
     }
 }

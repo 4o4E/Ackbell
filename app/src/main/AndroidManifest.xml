@@ -76,7 +76,8 @@
             android:turnScreenOn="true" />
 
 
-        <activity android:name=".reminders.ReminderActivity" android:theme="@style/AppTheme" android:exported="false" />
+        <activity android:name=".reminders.ReminderActivity" android:theme="@style/AppTheme"
+            android:configChanges="orientation|screenSize" android:exported="false" />
         <receiver android:name=".reminders.ReminderReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
