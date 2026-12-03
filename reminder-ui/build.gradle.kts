@@ -18,6 +18,7 @@ kotlin {
         commonMain.dependencies {
             api(project(":reminder-core"))
             implementation(compose.runtime)
+            implementation(compose.animation)
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
@@ -25,5 +26,6 @@ kotlin {
         }
         androidMain.dependencies { implementation("androidx.activity:activity-compose:1.13.0") }
         commonTest.dependencies { implementation(kotlin("test")) }
+        jvmTest.dependencies { implementation(compose.desktop.currentOs) }
     }
 }

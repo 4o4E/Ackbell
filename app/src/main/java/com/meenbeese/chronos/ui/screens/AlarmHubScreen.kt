@@ -184,7 +184,7 @@ private val dateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日 EEEE", jav
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 
 private sealed interface HubEditor {
-    data class Alarm(val id: Int?) : HubEditor
+    data class Alarm(val id: Int?, val initial: AlarmPlan? = null) : HubEditor
     data class Notification(val rule: Rule, val view: ClientView) : HubEditor
 }
 
@@ -242,6 +242,8 @@ fun AlarmHubScreen(
     modifier: Modifier = Modifier
 ) {
     var editor by remember { mutableStateOf<HubEditor?>(if (startWithEditor) HubEditor.Alarm(null) else null) }
+    var drawerOpen by remember { mutableStateOf(startWithEditor) }
+    var editorSession by remember { mutableStateOf(0) }
     var section by remember { mutableStateOf<AlarmSection?>(null) }
     val saveScope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
@@ -264,11 +266,17 @@ fun AlarmHubScreen(
             }
         }
     }
-    fun openEditor(value: HubEditor?) {
+    fun openEditor(value: HubEditor) {
         if (saving) return
+        if (!drawerOpen || editor != value) editorSession++
         saveError = null
         section = null
         editor = value
+        drawerOpen = true
+    }
+
+    fun dismissDrawer() {
+        if (!saving) drawerOpen = false
     }
 
     fun openSection(value: AlarmSection?) {
@@ -278,7 +286,7 @@ fun AlarmHubScreen(
     }
 
     fun closeEditor() {
-        if (section != null) openSection(null) else openEditor(null)
+        if (section != null) openSection(null) else dismissDrawer()
     }
     var haDialog by remember { mutableStateOf(false) }
     var showHaControls by remember { mutableStateOf(false) }
@@ -286,10 +294,11 @@ fun AlarmHubScreen(
         if (startWithEditor) openEditor(HubEditor.Alarm(null))
     }
 
-    EditorDrawer(open = editor != null, canClose = !saving, onClose = { openEditor(null) }, editor = {
+    EditorDrawer(open = drawerOpen, canClose = !saving, onClose = ::dismissDrawer,
+        onClosed = { if (!drawerOpen) { editor = null; section = null; saveError = null } }, editor = {
         when (val selection = editor) {
-            is HubEditor.Alarm -> key(selection.id) {
-                val plan = plans.firstOrNull { it.alarm.id == selection.id }
+            is HubEditor.Alarm -> key(editorSession) {
+                val plan = plans.firstOrNull { it.alarm.id == selection.id } ?: selection.initial
                 if (selection.id == null || plan != null) {
                     val page = section
                     AlarmEditor(
@@ -301,7 +310,7 @@ fun AlarmHubScreen(
                         onDismiss = ::closeEditor,
                         onSave = { alarm -> saveForm(
                             { if (selection.id == null) onCreateAlarm(alarm) else onUpdateAlarm(alarm) }
-                        ) { editor = null } },
+                        ) { drawerOpen = false } },
                         shortcuts = if (plan == null) null else ({
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { openSection(AlarmSection.Adjustment(null)) }) { Text("日期调整") }
@@ -312,7 +321,7 @@ fun AlarmHubScreen(
                             AlarmDetails(plan = plan, haConfigured = haConfigured,
                                 onEditAdjustment = { openSection(AlarmSection.Adjustment(it)) },
                                 onEditLink = { openSection(AlarmSection.Link(it)) },
-                                onDelete = { onDeleteAlarm(plan.alarm.id); openEditor(null) },
+                                onDelete = { dismissDrawer(); onDeleteAlarm(plan.alarm.id) },
                                 onDeleteAdjustment = onDeleteAdjustment, onDeleteLink = onDeleteLink)
                         }),
                         subpage = if (page == null || plan == null) null else ({
@@ -331,7 +340,7 @@ fun AlarmHubScreen(
                     )
                 }
             }
-            is HubEditor.Notification -> key(selection.rule.id) {
+            is HubEditor.Notification -> key(editorSession) {
                 var confirmDelete by remember { mutableStateOf(false) }
                 ReminderRuleEditor(
                     initial = selection.rule,
@@ -340,7 +349,7 @@ fun AlarmHubScreen(
                     busy = saving,
                     errorMessage = saveError,
                     onDismiss = ::closeEditor,
-                    onSave = { rule -> saveForm({ onSaveReminder(selection.view, selection.rule.id, rule) }) { editor = null } },
+                    onSave = { rule -> saveForm({ onSaveReminder(selection.view, selection.rule.id, rule) }) { drawerOpen = false } },
                     onDelete = { confirmDelete = true }
                 )
                 if (confirmDelete) AlertDialog(
@@ -349,7 +358,7 @@ fun AlarmHubScreen(
                     text = { Text(selection.rule.title) },
                     confirmButton = { TextButton(onClick = {
                         confirmDelete = false
-                        saveForm({ onSaveReminder(selection.view, selection.rule.id, null) }) { editor = null }
+                        saveForm({ onSaveReminder(selection.view, selection.rule.id, null) }) { drawerOpen = false }
                     }) { Text("删除") } },
                     dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
                 )
@@ -425,7 +434,7 @@ fun AlarmHubScreen(
                     AlarmPlanCard(
                         plan = plan,
                         onEnabled = { onEnabled(plan.alarm.id, it) },
-                        onEdit = { openEditor(HubEditor.Alarm(plan.alarm.id)) },
+                        onEdit = { openEditor(HubEditor.Alarm(plan.alarm.id, plan)) },
                         interactive = !saving
                     )
                 }
