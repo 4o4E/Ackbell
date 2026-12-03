@@ -1,0 +1,86 @@
+package chronos.reminders.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
+
+private val corner = GenericShape { size, direction ->
+    val rtl = direction == LayoutDirection.Rtl
+    val start = if (rtl) size.width else 0f
+    moveTo(start, 0f)
+    lineTo(if (rtl) 0f else size.width, 0f)
+    lineTo(start, size.height)
+    close()
+}
+
+// Material Symbols (24px, filled): Alarm and Notifications. Compose applies the theme tint.
+private fun materialSymbol(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+    addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
+}.build()
+private val alarmIcon = materialSymbol("Alarm", "M22 5.72l-4.6-3.86-1.29 1.53 4.6 3.86L22 5.72zM7.88 3.39 6.6 1.86 2 5.71l1.29 1.53 4.59-3.85zM12 4a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 16a7 7 0 1 1 0-14 7 7 0 0 1 0 14zm.5-12H11v6l4.75 2.85.75-1.23-4-2.37V8z")
+private val bellIcon = materialSymbol("Notifications", "M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.93 6 11v5l-2 2v1h16v-1l-2-2z")
+
+enum class AgendaKind { Alarm, Notification }
+
+@Composable
+fun AgendaEntry(kind: AgendaKind, title: String, time: String, subtitle: String, enabled: Boolean,
+                onOpen: () -> Unit, onEnabled: (Boolean) -> Unit, originalTime: String? = null,
+                expanded: Boolean = false, detail: @Composable ColumnScope.() -> Unit = {}) {
+    val alarm = kind == AgendaKind.Alarm
+    val palette = MaterialTheme.colorScheme
+    val accent = if (alarm) palette.primary else palette.tertiary
+    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        color = palette.surface, border = BorderStroke(1.dp, accent)) {
+        Column {
+            Box {
+                Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).clickable(onClick = onOpen).heightIn(min = 68.dp).padding(start = 26.dp, end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Reserve equal space above and below even without a comparison; the effective time never moves.
+                        val cap = with(LocalDensity.current) { 15.sp.toDp() }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(min = 78.dp)) {
+                            Box(Modifier.height(cap), contentAlignment = Alignment.BottomCenter) {
+                                if (originalTime != null && originalTime != time) Text(originalTime, fontSize = 11.sp, lineHeight = 13.sp,
+                                    color = palette.onSurfaceVariant, maxLines = 1, modifier = Modifier.semantics { contentDescription = "平时 $originalTime" })
+                            }
+                            Text(time, style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Spacer(Modifier.height(cap))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant)
+                        }
+                    }
+                    Switch(enabled, onEnabled, Modifier.semantics { contentDescription = "$title 启用" })
+                }
+                Box(Modifier.align(Alignment.TopStart).size(46.dp).background(accent, corner)) {
+                    Icon(if (alarm) alarmIcon else bellIcon, if (alarm) "闹钟" else "通知",
+                        Modifier.padding(start = 7.dp, top = 7.dp).size(16.dp),
+                        tint = if (alarm) palette.onPrimary else palette.onTertiary)
+                }
+            }
+            if (expanded) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp), content = detail)
+        }
+    }
+}

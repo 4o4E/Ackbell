@@ -21,7 +21,7 @@ private val forest = Color(0xff254d40)
 private val light = lightColorScheme(
     primary=green, onPrimary=Color.White, primaryContainer=pale, onPrimaryContainer=deep, inversePrimary=mint,
     secondary=Color(0xff466559), onSecondary=Color.White, secondaryContainer=Color(0xffcbe8d9), onSecondaryContainer=forest,
-    tertiary=Color(0xff35656a), onTertiary=Color.White, tertiaryContainer=Color(0xffb8eaf0), onTertiaryContainer=Color(0xff12484e),
+    tertiary=Color(0xff355f91), onTertiary=Color.White, tertiaryContainer=Color(0xffd4e4ff), onTertiaryContainer=Color(0xff11365e),
     background=Color(0xffedf3ed), onBackground=ink, surface=paper, onSurface=ink, surfaceVariant=container, onSurfaceVariant=muted,
     surfaceTint=green, inverseSurface=Color(0xff29322e), inverseOnSurface=paper,
     surfaceBright=paper, surfaceDim=Color(0xffd7dfd8), surfaceContainerLowest=Color.White, surfaceContainerLow=Color(0xfff0f5ef),
@@ -31,7 +31,7 @@ private val light = lightColorScheme(
 private val dark = darkColorScheme(
     primary=mint, onPrimary=deep, primaryContainer=forest, onPrimaryContainer=pale, inversePrimary=green,
     secondary=Color(0xffb0cebe), onSecondary=Color(0xff19382c), secondaryContainer=Color(0xff324c40), onSecondaryContainer=Color(0xffcbe8d9),
-    tertiary=Color(0xff9cced4), onTertiary=Color(0xff00363b), tertiaryContainer=Color(0xff174d53), onTertiaryContainer=Color(0xffb8eaf0),
+    tertiary=Color(0xffa3c9ff), onTertiary=Color(0xff0d3158), tertiaryContainer=Color(0xff25476a), onTertiaryContainer=Color(0xffd4e4ff),
     background=Color(0xff101713), onBackground=container, surface=Color(0xff141d18), onSurface=container, surfaceVariant=muted, onSurfaceVariant=neutral,
     surfaceTint=mint, inverseSurface=container, inverseOnSurface=ink,
     surfaceBright=Color(0xff37413b), surfaceDim=Color(0xff101713), surfaceContainerLowest=Color(0xff0c110e), surfaceContainerLow=Color(0xff19221c),

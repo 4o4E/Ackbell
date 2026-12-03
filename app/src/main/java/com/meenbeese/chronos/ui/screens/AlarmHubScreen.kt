@@ -5,10 +5,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Icon
-import androidx.compose.ui.draw.rotate
+import chronos.reminders.ui.AgendaEntry
+import chronos.reminders.ui.AgendaKind
 import chronos.reminders.ClientView
 import chronos.reminders.Rule
 import androidx.compose.foundation.text.KeyboardOptions
@@ -49,7 +47,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
@@ -329,23 +326,11 @@ fun AlarmHubScreen(
             items(reminderView.rules.size, key = { "notice/${reminderView.rules[it].id}" }) { index ->
                 val rule = reminderView.rules[index]
                 var expanded by remember(rule.id) { mutableStateOf(false) }
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("提醒 · ${rule.title}", style = MaterialTheme.typography.titleMedium)
-                                    Text(Instant.ofEpochMilli(rule.at).atZone(ZoneId.systemDefault()).format(clockFormat), style = MaterialTheme.typography.displaySmall)
-                                }
-                                Icon(Icons.Default.ExpandMore, if (expanded) "收起" else "展开", Modifier.rotate(if (expanded) 180f else 0f))
-                            }
-                            Switch(rule.enabled, { onToggleReminder(rule, it) }, Modifier.semantics { contentDescription = "${rule.title} 启用" })
-                        }
-                        if (expanded) {
-                            Text(rule.body)
-                            Text("接收设备：" + reminderView.devices.filter { it.id in rule.targets }.joinToString("、") { it.name })
-                        }
-                    }
+                AgendaEntry(AgendaKind.Notification, rule.title,
+                    Instant.ofEpochMilli(rule.at).atZone(ZoneId.systemDefault()).format(clockFormat),
+                    "通知", rule.enabled, { expanded = !expanded }, { onToggleReminder(rule, it) }, expanded = expanded) {
+                    Text(rule.body)
+                    Text("接收设备：" + reminderView.devices.filter { it.id in rule.targets }.joinToString("、") { it.name })
                 }
             }
         }
@@ -421,28 +406,17 @@ private fun AlarmPlanCard(
     val alarm = plan.alarm
     val next = plan.nextAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) }
     var expanded by remember(alarm.id) { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable { expanded = !expanded }) {
-                    Text(alarm.name?.takeIf(String::isNotBlank) ?: "闹钟", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (next == null) {
-                        Text("暂无下一次响铃", style = MaterialTheme.typography.headlineSmall)
-                    } else {
-                        Text(next.format(clockFormat), style = MaterialTheme.typography.displayMedium)
-                        Text(next.format(dateFormat), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Text("平时响铃 ${"%02d:%02d".format(alarm.timeMinute / 60, alarm.timeMinute % 60)}", style = MaterialTheme.typography.bodyMedium)
-                }
-                androidx.compose.material3.IconButton({ expanded = !expanded }) { Icon(Icons.Default.ExpandMore, if (expanded) "收起" else "展开", Modifier.rotate(if (expanded) 180f else 0f)) }
-                Switch(
-                    checked = alarm.isEnabled,
-                    onCheckedChange = onEnabled,
-                    modifier = Modifier.semantics { contentDescription = "${alarm.name ?: "闹钟"} 启用" }
-                )
-            }
-            Text(ruleSummary(alarm), style = MaterialTheme.typography.bodyMedium)
-            if (!expanded) return@Column
+    val baseTime = "%02d:%02d".format(alarm.timeMinute / 60, alarm.timeMinute % 60)
+    val baseDate = plan.nextBaseDate
+    val adjusted = baseDate != null && plan.adjustments.any { baseDate in it.startDate..it.endDate && it.mode != AdjustmentMode.PAUSE }
+    val subtitle = when {
+        next != null -> "${ruleSummary(alarm)} · ${next.format(dateFormat)}"
+        !alarm.isEnabled -> "${ruleSummary(alarm)} · 已关闭"
+        else -> "${ruleSummary(alarm)} · 暂无下一次响铃"
+    }
+    AgendaEntry(AgendaKind.Alarm, alarm.name?.takeIf(String::isNotBlank) ?: "闹钟",
+        next?.format(clockFormat) ?: baseTime, subtitle, alarm.isEnabled, { expanded = !expanded }, onEnabled,
+        originalTime = baseTime.takeIf { adjusted }, expanded = expanded) {
             if (plan.problem != null) Text(plan.problem, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             Text("同步：${if (haConfigured) syncSummary(plan.syncStatus) else "未配置 HA"}", style = MaterialTheme.typography.bodySmall)
             if (haConfigured && plan.syncStatus.uppercase() != "SYNCED") {
@@ -494,7 +468,6 @@ private fun AlarmPlanCard(
                 TextButton(onClick = onLinks) { Text("关联任务") }
                 TextButton(onClick = onDelete) { Text("删除") }
             }
-        }
     }
 }
 

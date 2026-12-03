@@ -11,9 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import chronos.reminders.ui.AckbellTheme
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import chronos.reminders.ui.AgendaEntry
+import chronos.reminders.ui.AgendaKind
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
@@ -22,13 +21,12 @@ import chronos.reminders.ui.ReminderScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import gallery.resources.Res
 import gallery.resources.arrow_forward
-import gallery.resources.expand_more
 import org.jetbrains.compose.resources.painterResource
 
 private data class Story(val title:String,val scenario:String,val logic:String)
 private val stories=listOf(
-    Story("一天的安排","从早上起床到晚上睡觉，在同一页查看一条闹钟和四条通知。","点卡片展开或收起详情；右侧开关只控制这一项以后的触发，不改变历史已读状态。"),
-    Story("日期调整","这周临时晚起，但午饭、午休、运动和睡觉的通知时间不变。","同一区间只选一种调整。推迟 10 分钟后首页起床时间变成 08:50；区间结束恢复 08:40。"),
+    Story("一天的安排","一条工作日起床闹钟和四条通知混排；起床临时从 08:40 改到 08:57。","切换平时和临时调整，对比时间位置：只有调整项上方显示小号原时间。绿色闹钟、蓝色通知用角标和轮廓区分；右侧开关独立启停。"),
+    Story("日期调整","这周临时晚起，但午饭、午休、运动和睡觉的通知时间不变。","同一区间只选一种调整。推迟 17 分钟后首页起床时间变成 08:57；区间结束恢复 08:40。"),
     Story("提醒收件箱","回看一天的四条通知。比如先看运动提醒，运动结束再点已读。","打开详情不算已读；标记已读只处理这一次，取消已读仍是原记录。起床闹钟不进入收件箱。"),
     Story("提醒规则","分别决定午饭、午休结束、运动和睡觉的通知在哪些设备出现。","每条通知至少保留一台设备。改变一条的接收设备，不影响其他通知或已经发生的记录。"),
     Story("新建闹钟","新建 08:40 工作日起床闹钟，输入开机时间与响铃相差多少分钟。","点钟面选时分；重复规则三选一。点铃声行修改，点静音键直接清除。输入负数提前、正数延后，0 与闹钟同时执行。"),
@@ -78,19 +76,11 @@ private val colors @Composable get()=MaterialTheme.colorScheme
 @Composable private fun ScheduleCard(plan:Plan,time:String,enabled:Boolean,expanded:Boolean,detail:String,
                                     onExpand:()->Unit,onToggle:(Boolean)->Unit,onEdit:()->Unit){
     val alarm=plan==wake
-    val shape=RoundedCornerShape(20.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(if(alarm) colors.primaryContainer else colors.surface)){
-        val text=if(alarm) colors.onPrimaryContainer else colors.onSurface
-        Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).semantics {stateDescription=if(expanded)"已展开" else "已收起"}.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-            Text(time,color=text,fontSize=27.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.width(88.dp))
-            Column(Modifier.weight(1f)){Text(plan.name,color=text,fontSize=17.sp,fontWeight=FontWeight.Medium);Text(if(alarm)"闹钟 · 工作日" else "通知",color=text.copy(alpha=.8f),fontSize=12.sp)}
-            Icon(painterResource(Res.drawable.expand_more),null,Modifier.padding(end=8.dp).size(24.dp).rotate(if(expanded) 180f else 0f),tint=text)
-            Switch(enabled,onToggle,modifier=Modifier.semantics {contentDescription="${plan.name}开关"})
-        }
-        if(expanded) Column(Modifier.fillMaxWidth().background(colors.surface).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(plan.message,fontSize=14.sp);Text(detail,color=colors.primary,fontSize=14.sp)
-            NavigationButton(if(alarm)"日期调整" else "接收设备",onClick=onEdit)
-        }
+    AgendaEntry(if (alarm) AgendaKind.Alarm else AgendaKind.Notification, plan.name, time,
+        if (alarm) "工作日" else "通知", enabled, onExpand, onToggle,
+        originalTime = plan.time.takeIf { alarm && time != "暂停" }, expanded = expanded) {
+        Text(plan.message,fontSize=14.sp);Text(detail,color=colors.primary,fontSize=14.sp)
+        NavigationButton(if(alarm)"日期调整" else "接收设备",onClick=onEdit)
     }
 }
 @OptIn(ExperimentalLayoutApi::class)
@@ -98,7 +88,7 @@ private val colors @Composable get()=MaterialTheme.colorScheme
  var dark by remember{mutableStateOf(false)};var narrow by remember{mutableStateOf(true)};var story by remember{mutableIntStateOf(0)}
  val disabled=remember { mutableStateMapOf<String,Boolean>() }
  var expanded by remember { mutableStateOf<Plan?>(null) }
- var adjustment by remember{mutableIntStateOf(0)}
+ var adjustment by remember{mutableIntStateOf(1)}
  val read=remember { mutableStateMapOf<String,Boolean>() }
  var detail by remember{mutableStateOf<Plan?>(null)}
  var selected by remember{mutableStateOf(notices.first())}
@@ -124,8 +114,11 @@ private val colors @Composable get()=MaterialTheme.colorScheme
     if(comparing){ReminderScreen(exhibit)} else key(story){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
      when(story){0->{
         Label("工作日  /  12 月 2 日");Text("我的安排",fontSize=27.sp,fontWeight=FontWeight.SemiBold)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Pill("平时",adjustment==0){adjustment=0};Pill("临时推迟 17 分钟",adjustment==1){adjustment=1}
+        }
         for(p in plans){
-            val time=if(p!=wake) p.time else listOf(wake.time,"08:50","09:00",wake.time)[adjustment]
+            val time=if(p!=wake) p.time else listOf(wake.time,"08:57","09:00",wake.time)[adjustment]
             val shown=if(p==wake && adjustment==3) "暂停" else time
             ScheduleCard(p,shown,disabled[p.id]!=true,expanded==p,
                 if(p==wake) "平时 ${wake.time} · 关联任务：书房电脑开机" else "接收设备：${targetNames(targetSets[p.id] ?: defaultTargets)}",
@@ -133,7 +126,7 @@ private val colors @Composable get()=MaterialTheme.colorScheme
                 onEdit={if(p==wake) story=1 else {selected=p;story=3}})
         }
      }
-     1->{Panel{Label("调整区间");Text("12 月 2 日 — 12 月 6 日",fontSize=22.sp,fontWeight=FontWeight.SemiBold);Text("工作日起床 · 平时 ${wake.time}",fontSize=14.sp)};Panel{Label("这一段时间只采用一种调整");listOf("按平时规则","推迟 10 分钟","指定 09:00","暂停响铃").forEachIndexed{i,s->Row(Modifier.fillMaxWidth().clickable{adjustment=i}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){RadioButton(adjustment==i,null);Spacer(Modifier.width(12.dp));Text(s)}}};Panel{Line("12 月 7 日起","恢复平时规则");NavigationButton("查看首页预览"){story=0}}}
+     1->{Panel{Label("调整区间");Text("12 月 2 日 — 12 月 6 日",fontSize=22.sp,fontWeight=FontWeight.SemiBold);Text("工作日起床 · 平时 ${wake.time}",fontSize=14.sp)};Panel{Label("这一段时间只采用一种调整");listOf("按平时规则","推迟 17 分钟","指定 09:00","暂停响铃").forEachIndexed{i,s->Row(Modifier.fillMaxWidth().clickable{adjustment=i}.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){RadioButton(adjustment==i,null);Spacer(Modifier.width(12.dp));Text(s)}}};Panel{Line("12 月 7 日起","恢复平时规则");NavigationButton("查看首页预览"){story=0}}}
      2->{
         Panel{Label("收件箱 · 当天历史");Text("${notices.count{read[it.id]!=true}} 条未读",fontSize=30.sp,fontWeight=FontWeight.Medium)}
         notices.forEach { p->val done=read[p.id]==true
