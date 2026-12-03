@@ -23,5 +23,6 @@ kotlin {
             implementation(compose.ui)
             implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.7.1")
         }
+        commonTest.dependencies { implementation(kotlin("test")) }
     }
 }

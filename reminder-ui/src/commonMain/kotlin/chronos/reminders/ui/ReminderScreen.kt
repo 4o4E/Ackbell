@@ -20,6 +20,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +32,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerLayoutType
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -52,10 +60,8 @@ import chronos.reminders.ReminderControl
 import chronos.reminders.Rule
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toInstant
-import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.atTime
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -233,6 +239,7 @@ fun ReminderScreen(
     }
     if (showRuleEditor) {
         RuleEditorDialog(
+            deviceId = view.device.id,
             initial = editingRule,
             devices = view.devices,
             busy = busy,
@@ -385,7 +392,7 @@ private fun RuleCard(
                 Switch(checked = rule.enabled, onCheckedChange = onToggle, enabled = !busy)
             }
             Text(rule.body, style = MaterialTheme.typography.bodyMedium)
-            Text(if (rule.interval == 0L) "一次性" else "间隔：${formatInterval(rule.interval)}", style = MaterialTheme.typography.bodySmall)
+            Text(formatInterval(rule.interval), style = MaterialTheme.typography.bodySmall)
             Text("目标：$targetNames", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(enabled = !busy, onClick = onEdit) { Text("编辑") }
@@ -395,25 +402,48 @@ private fun RuleCard(
     }
 }
 
-@OptIn(ExperimentalTime::class)
+private enum class RulePicker { Date, Time }
+private enum class RepeatChoice(val label: String) {
+    Once("不重复"), Daily("每天"), Weekly("每周"), Custom("自定义间隔"), Keep("原有间隔")
+}
+
+@OptIn(ExperimentalTime::class, ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun RuleEditorDialog(
     initial: Rule?,
+    deviceId: String,
     devices: List<Device>,
     busy: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
     onSave: (Rule) -> Unit
 ) {
-    val now = remember { Clock.System.now().toEpochMilliseconds() }
+    val zone = remember { TimeZone.currentSystemDefault() }
+    val initialAt = remember(initial) { initial?.at ?: (Clock.System.now().toEpochMilliseconds() / 60_000 + 1) * 60_000 }
+    val initialLocal = remember(initialAt, zone) { localMinute(initialAt, zone) }
     var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
     var body by remember(initial) { mutableStateOf(initial?.body.orEmpty()) }
-    var atText by remember(initial) { mutableStateOf(initial?.at?.let(::localDateTime) ?: localDateTime(now)) }
-    var epochText by remember(initial) { mutableStateOf((initial?.at ?: now).toString()) }
-    var intervalMillis by remember(initial) { mutableStateOf((initial?.interval ?: 0L).toString()) }
+    var date by remember(initialLocal) { mutableStateOf(initialLocal.date) }
+    var hour by remember(initialLocal) { mutableStateOf(initialLocal.hour) }
+    var minute by remember(initialLocal) { mutableStateOf(initialLocal.minute) }
+    var picker by remember { mutableStateOf<RulePicker?>(null) }
+    val originalInterval = initial?.interval ?: 0L
+    val exactUnit = remember(originalInterval) {
+        if (originalInterval == 0L) null else RepeatUnit.entries.lastOrNull { originalInterval % it.millis == 0L }
+    }
+    val initialRepeat = when (originalInterval) {
+        0L -> RepeatChoice.Once
+        RepeatUnit.Days.millis -> RepeatChoice.Daily
+        RepeatUnit.Weeks.millis -> RepeatChoice.Weekly
+        else -> if (exactUnit == null) RepeatChoice.Keep else RepeatChoice.Custom
+    }
+    var choice by remember(initial) { mutableStateOf(initialRepeat) }
+    var unit by remember(initial) { mutableStateOf(exactUnit ?: RepeatUnit.Days) }
+    var amount by remember(initial) { mutableStateOf(exactUnit?.let { (originalInterval / it.millis).toString() } ?: "1") }
+    var unitMenu by remember { mutableStateOf(false) }
     var enabled by remember(initial) { mutableStateOf(initial?.enabled ?: true) }
     val selectedTargets = remember(initial) {
-        mutableStateOf((initial?.targets ?: setOfNotNull(devices.firstOrNull()?.id)).toSet())
+        mutableStateOf(initial?.targets ?: devices.filter { it.id == deviceId }.mapTo(mutableSetOf()) { it.id })
     }
     var validationError by remember { mutableStateOf<String?>(null) }
     AlertDialog(
@@ -423,36 +453,35 @@ private fun RuleEditorDialog(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it }, label = { Text("标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(body, { body = it }, label = { Text("提醒内容") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    atText,
-                    { value ->
-                        atText = value
-                        runCatching { parseLocalDateTime(value) }.getOrNull()?.let { epochText = it.toString() } ?: run { epochText = "" }
-                    },
-                    label = { Text("本地日期与时间（YYYY-MM-DDTHH:mm）") },
-                    supportingText = { Text("按此设备当前时区解释；内部以 Unix 毫秒时间戳保存。") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    epochText,
-                    { value ->
-                        epochText = value.filter { it.isDigit() }
-                        epochText.toLongOrNull()?.let { atText = localDateTime(it) }
-                    },
-                    label = { Text("Unix 时间戳（毫秒）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    intervalMillis,
-                    { intervalMillis = it.filter(Char::isDigit) },
-                    label = { Text("重复间隔（毫秒；0 表示一次性）") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Text("提醒时间", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { picker = RulePicker.Date }, enabled = !busy) { Text("日期：${formatDate(date)}") }
+                    OutlinedButton(onClick = { picker = RulePicker.Time }, enabled = !busy) { Text("时间：${formatClock(hour, minute)}") }
+                }
+                Text("重复", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RepeatChoice.entries.forEach { option ->
+                        if (option != RepeatChoice.Keep || initialRepeat == RepeatChoice.Keep) {
+                            FilterChip(selected = choice == option, onClick = { choice = option }, label = { Text(option.label) }, enabled = !busy)
+                        }
+                    }
+                }
+                if (choice == RepeatChoice.Custom) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(amount, { amount = it.filter(Char::isDigit) }, label = { Text("每隔") }, enabled = !busy, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        Box {
+                            OutlinedButton(onClick = { unitMenu = true }, enabled = !busy) { Text(unit.label) }
+                            DropdownMenu(expanded = unitMenu, onDismissRequest = { unitMenu = false }) {
+                                RepeatUnit.entries.forEach { option ->
+                                    DropdownMenuItem(text = { Text(option.label) }, onClick = { unit = option; unitMenu = false })
+                                }
+                            }
+                        }
+                    }
+                } else if (choice == RepeatChoice.Keep) {
+                    Text(formatInterval(originalInterval), style = MaterialTheme.typography.bodySmall)
+                }
                 Text("接收设备", style = MaterialTheme.typography.titleSmall)
                 if (devices.isEmpty()) Text("尚无已注册设备，请先连接服务并同步设备列表。")
                 devices.forEach { device ->
@@ -470,7 +499,7 @@ private fun RuleEditorDialog(
                                 selectedTargets.value = if (checked) current + device.id else current - device.id
                             }
                         )
-                        Text("${device.name} · ${device.id}")
+                        Text(device.name)
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -483,19 +512,23 @@ private fun RuleEditorDialog(
         },
         confirmButton = {
             TextButton(enabled = !busy, onClick = {
-                val at = epochText.toLongOrNull()
-                val interval = intervalMillis.toLongOrNull()?.takeIf { it >= 0L }
+                val interval = when (choice) {
+                    RepeatChoice.Once -> 0L
+                    RepeatChoice.Daily -> RepeatUnit.Days.millis
+                    RepeatChoice.Weekly -> RepeatUnit.Weeks.millis
+                    RepeatChoice.Custom -> repeatMillis(amount, unit)
+                    RepeatChoice.Keep -> originalInterval
+                }
                 when {
                     title.isBlank() -> validationError = "请填写标题。"
-                    at == null -> validationError = "请输入有效的本地日期时间或毫秒时间戳。"
-                    interval == null -> validationError = "重复间隔必须是非负的毫秒整数。"
+                    interval == null -> validationError = "请选择重复单位，并填写有效的正整数。"
                     selectedTargets.value.isEmpty() -> validationError = "至少选择一台接收设备。"
                     else -> {
                         val rule = Rule(
                             id = initial?.id ?: "reminder-${Clock.System.now().toEpochMilliseconds()}-${kotlin.random.Random.nextLong().toULong().toString(16)}",
                             title = title.trim(),
                             body = body.trim(),
-                            at = at,
+                            at = scheduleMillis(date.atTime(hour, minute), initial?.at, zone),
                             interval = interval,
                             targets = selectedTargets.value,
                             enabled = enabled
@@ -507,6 +540,33 @@ private fun RuleEditorDialog(
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") } }
     )
+    when (picker) {
+        RulePicker.Date -> {
+            val state = rememberDatePickerState(initialSelectedDateMillis = dateForPicker(date))
+            DatePickerDialog(
+                onDismissRequest = { picker = null },
+                confirmButton = { TextButton(enabled = state.selectedDateMillis != null, onClick = {
+                    date = dateFromPicker(requireNotNull(state.selectedDateMillis))
+                    picker = null
+                }) { Text("确认日期") } },
+                dismissButton = { TextButton(onClick = { picker = null }) { Text("取消") } }
+            ) {
+                DatePicker(state, title = { Text("选择日期", Modifier.padding(start = 24.dp, top = 16.dp)) }, showModeToggle = false)
+            }
+        }
+        RulePicker.Time -> {
+            val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = true)
+            AlertDialog(onDismissRequest = { picker = null }, title = { Text("选择时间") },
+                text = { TimePicker(state, layoutType = TimePickerLayoutType.Vertical) },
+                confirmButton = { TextButton(onClick = {
+                    hour = state.hour
+                    minute = state.minute
+                    picker = null
+                }) { Text("确认时间") } },
+                dismissButton = { TextButton(onClick = { picker = null }) { Text("取消") } })
+        }
+        null -> Unit
+    }
 }
 
 @Composable
@@ -554,38 +614,9 @@ private fun HistoryDetailDialog(
 }
 
 @OptIn(ExperimentalTime::class)
-private fun localDateTime(epochMillis: Long): String =
-    Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
-        .let { dateTime ->
-            val date = dateTime.date.toString()
-            val hour = dateTime.hour.toString().padStart(2, '0')
-            val minute = dateTime.minute.toString().padStart(2, '0')
-            "${date}T$hour:$minute"
-        }
-
-@OptIn(ExperimentalTime::class)
-private fun parseLocalDateTime(value: String): Long =
-    LocalDateTime.parse(value.trim()).toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds()
-
-private fun formatInterval(milliseconds: Long): String {
-    var remaining = milliseconds
-    val days = remaining / 86_400_000L
-    remaining %= 86_400_000L
-    val hours = remaining / 3_600_000L
-    remaining %= 3_600_000L
-    val minutes = remaining / 60_000L
-    remaining %= 60_000L
-    val seconds = remaining / 1_000L
-    val millis = remaining % 1_000L
-    return buildList {
-        if (days > 0) add("$days 天")
-        if (hours > 0) add("$hours 小时")
-        if (minutes > 0) add("$minutes 分钟")
-        if (seconds > 0) add("$seconds 秒")
-        if (millis > 0) add("$millis 毫秒")
-        if (isEmpty()) add("0 毫秒")
-    }.joinToString(" ")
+private fun localDateTime(epochMillis: Long): String {
+    val dateTime = localMinute(epochMillis, TimeZone.currentSystemDefault())
+    return "${formatDate(dateTime.date)} ${formatClock(dateTime.hour, dateTime.minute)}"
 }
 
 private fun snapshotRules(rules: List<Rule>): List<Rule> =
