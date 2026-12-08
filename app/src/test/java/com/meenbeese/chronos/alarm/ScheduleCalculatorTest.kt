@@ -43,6 +43,20 @@ class ScheduleCalculatorTest {
     }
 
     @Test
+    fun customCalendarSkipsAnOrdinaryMondayAndAddsOnlyTheSelectedTuesday() {
+        val alarm = alarm(AlarmRule.WEEKLY, 7 * 60, days = mondayOnly())
+        val exceptions = listOf(
+            adjustment("2026-01-05", "2026-01-05", AdjustmentMode.SKIP),
+            adjustment("2026-01-06", "2026-01-06", AdjustmentMode.INCLUDE)
+        )
+        fun instant(value: String) = Instant.parse(value).toEpochMilli()
+        assertEquals(instant("2026-01-06T07:00:00Z"), ScheduleCalculator.next(alarm, exceptions, calendar, instant("2026-01-05T06:00:00Z"), zone).nextAt)
+        assertEquals(instant("2026-01-12T07:00:00Z"), ScheduleCalculator.next(alarm, exceptions, calendar, instant("2026-01-06T07:00:00Z"), zone).nextAt)
+        assertNull(ScheduleCalculator.instanceAt(alarm, LocalDate.parse("2026-01-05"), exceptions, calendar, zone))
+        assertEquals(instant("2026-01-06T07:00:00Z"), ScheduleCalculator.instanceAt(alarm, LocalDate.parse("2026-01-06"), exceptions, calendar, zone))
+    }
+
+    @Test
     fun timeAdjustmentAppliesWithinInclusiveRangeThenRestoresBaseTime() {
         val alarm = alarm(AlarmRule.WEEKLY, 7 * 60, days = MutableList(7) { true })
         val changed = adjustment("2026-01-05", "2026-01-07", AdjustmentMode.TIME, 8 * 60)

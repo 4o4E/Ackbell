@@ -3,7 +3,7 @@ package chronos.reminders.desktop
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import chronos.reminders.*
-import kotlinx.coroutines.*
+import kotlinx.coroutines.Dispatchers
 import java.nio.file.*
 import java.util.Base64
 
@@ -27,10 +27,9 @@ private class ProtectedConnection(private val path:Path):SecretStore {
         try { Files.write(tmp,bytes); Files.move(tmp,path,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING) } finally { Files.deleteIfExists(tmp) }; cached=connection
     }
 }
-fun desktopClient():ReminderClient {
+internal fun desktopClient(onPending: () -> Unit): ReminderClient {
     val dir=desktopDataDirectory().toPath()
     val db=Room.databaseBuilder<ReminderDatabase>(name=dir.resolve("reminders.db").toString(),factory={ReminderConstructor.initialize()}).setDriver(BundledSQLiteDriver()).setQueryCoroutineContext(Dispatchers.IO).build()
-    val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO); lateinit var client:ReminderClient
-    client=ReminderClient(db,ProtectedConnection(dir.resolve("connection.dpapi")),System.getenv("COMPUTERNAME") ?: "Windows",onPending={ scope.launch { try { client.sync() } catch(_:java.io.IOException) { /* 离线操作已落盘，由周期同步续传。 */ } catch(_:IllegalStateException) { /* sync 已向界面发布服务端拒绝的具体原因。 */ } } })
-    return client
+    return ReminderClient(db, ProtectedConnection(dir.resolve("connection.dpapi")),
+        System.getenv("COMPUTERNAME") ?: "Windows", onPending = onPending)
 }

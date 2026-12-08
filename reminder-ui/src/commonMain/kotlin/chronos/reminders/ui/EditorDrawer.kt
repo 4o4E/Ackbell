@@ -68,6 +68,8 @@ fun EditorDrawer(
     canClose: Boolean,
     onClose: () -> Unit,
     onClosed: () -> Unit = {},
+    wide: Boolean? = null,
+    active: Boolean = true,
     editor: @Composable () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -85,12 +87,12 @@ fun EditorDrawer(
     LaunchedEffect(present) { if (!present) onClosed() }
 
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onPreviewKeyEvent {
-        if (present && it.key == Key.Escape) {
+        if (active && present && it.key == Key.Escape) {
             if (open && canClose && it.type == KeyEventType.KeyUp) onClose()
             true
         } else false
     }) {
-        val side = maxWidth >= 800.dp
+        val side = wide ?: (maxWidth >= 800.dp)
         val sideWidth = (maxWidth * .42f).coerceIn(400.dp, 520.dp)
         val modal = present && !side
         // The list and form keep their composition slots across resizing and transitions.
@@ -101,7 +103,7 @@ fun EditorDrawer(
         }.then(if (modal) Modifier.clearAndSetSemantics {} else Modifier)) { content() }
 
         if (present) {
-            DrawerBackHandler { if (open && canClose) onClose() }
+            if (active) DrawerBackHandler { if (open && canClose) onClose() }
             val palette = MaterialTheme.colorScheme
             if (modal) Box(Modifier.fillMaxSize()
                 .drawBehind { drawRect(palette.scrim, alpha = .32f * progress) }
@@ -130,7 +132,9 @@ fun EditorDrawer(
                     }
                 })
             }
-            LaunchedEffect(open) { if (open) focus.requestFocus() else focusManager.clearFocus() }
+            LaunchedEffect(open, active) {
+                if (active && open) focus.requestFocus() else if (active) focusManager.clearFocus()
+            }
         }
     }
 }

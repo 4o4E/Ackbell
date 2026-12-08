@@ -34,6 +34,8 @@ internal static class Program
     [STAThread]
     private static async Task<int> Main(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--apply-update") return WindowsUpdate.Run(args);
+
         try
         {
             bridgeMode = args.Contains("--bridge", StringComparer.Ordinal);

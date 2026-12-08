@@ -15,6 +15,8 @@ kotlin {
     jvm()
 
     sourceSets {
+        androidMain { kotlin.srcDir("src/androidJvm/kotlin") }
+        jvmMain { kotlin.srcDir("src/androidJvm/kotlin") }
         commonMain.dependencies {
             api(project(":reminder-core"))
             implementation(compose.runtime)

@@ -53,7 +53,7 @@ internal class NotificationBridge(
 
     suspend fun start(launcher: String) {
         if (process?.isAlive == true) return
-        val executable = extractBridge()
+        val executable = extractWindowsBridge()
         val builder = ProcessBuilder(
             executable.absolutePath,
             "--bridge", "--launcher", launcher
@@ -129,29 +129,30 @@ internal class NotificationBridge(
         process = null
     }
 
-    private fun extractBridge(): File {
-        val base = File(desktopDataDirectory(), "native")
-        val executable = File(base, "ChronosToastBridge.exe")
-        val versionFile = File(base, "bridge.version")
-        if (executable.isFile && versionFile.isFile && versionFile.readText() == NATIVE_VERSION) return executable
-        check(base.mkdirs() || base.isDirectory) { "无法创建原生通知目录" }
-        val resource = requireNotNull(javaClass.getResourceAsStream("/native/ChronosToastBridge.zip")) { "安装包缺少Windows原生通知组件" }
-        val temp = Files.createTempFile(base.toPath(), "bridge-", ".exe")
-        try {
-            ZipInputStream(resource).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null && entry.name != executable.name) entry = zip.nextEntry
-                check(entry != null) { "原生通知程序缺失" }
-                Files.copy(zip, temp, StandardCopyOption.REPLACE_EXISTING)
-            }
-            Files.move(temp, executable.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            versionFile.writeText(NATIVE_VERSION)
-        } finally { Files.deleteIfExists(temp) }
-        return executable
-    }
-
     companion object {
-        private const val NATIVE_VERSION = "1.0.3"
         fun identity(ruleId: String, at: Long) = "$ruleId|$at"
     }
+}
+
+// 更新进程可以仍在运行；新版桥接程序使用自己的目录，不覆盖正在使用的 EXE。
+@Synchronized
+internal fun extractWindowsBridge(): File {
+    val base = File(desktopDataDirectory(), "native/1.1.0")
+    val executable = File(base, "ChronosToastBridge.exe")
+    if (executable.isFile) return executable
+    Files.createDirectories(base.toPath())
+    val resource = checkNotNull(NotificationBridge::class.java.getResourceAsStream("/native/ChronosToastBridge.zip")) {
+        "安装包缺少 Windows 原生组件"
+    }
+    val temp = Files.createTempFile(base.toPath(), "bridge-", ".exe")
+    try {
+        ZipInputStream(resource).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null && entry.name != executable.name) entry = zip.nextEntry
+            check(entry != null) { "安装包缺少 Windows 原生程序" }
+            Files.copy(zip, temp, StandardCopyOption.REPLACE_EXISTING)
+        }
+        Files.move(temp, executable.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    } finally { Files.deleteIfExists(temp) }
+    return executable
 }

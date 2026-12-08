@@ -8,12 +8,14 @@ plugins {
 }
 
 group = "chronos.reminders"
-version = providers.gradleProperty("ackbellVersion").get()
+val productVersion = providers.gradleProperty("ackbellVersion").get()
+version = productVersion
 
 kotlin { jvmToolchain(21) }
 
 dependencies {
     implementation(project(":reminder-core"))
+    testImplementation(kotlin("test"))
     implementation(project(":reminder-client"))
     implementation(project(":reminder-ui"))
     implementation(compose.desktop.currentOs)
@@ -47,6 +49,8 @@ val nativeBridgeArchive by tasks.registering(Zip::class) {
 }
 
 tasks.processResources {
+    inputs.property("ackbellVersion", productVersion)
+    filesMatching("ackbell-version.txt") { expand("ackbellVersion" to productVersion) }
     dependsOn(nativeBridgeArchive)
     from(nativeBridgeArchive.flatMap { it.archiveFile }) { into("native") }
 }

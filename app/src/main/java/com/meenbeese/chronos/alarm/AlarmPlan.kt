@@ -5,7 +5,7 @@ import com.meenbeese.chronos.data.AlarmData
 /** 每条闹钟只允许一种基础重复规则。 */
 enum class AlarmRule { ONCE, WEEKLY, CHINA_WORKDAY }
 
-enum class AdjustmentMode { PAUSE, SHIFT, TIME }
+enum class AdjustmentMode { PAUSE, SHIFT, TIME, INCLUDE, SKIP }
 
 data class DateAdjustment(
     val id: Long = 0,

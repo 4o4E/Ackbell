@@ -11,7 +11,7 @@ import com.meenbeese.chronos.db.AlarmEntity
 import com.meenbeese.chronos.db.AlarmLinkEntity
 import com.meenbeese.chronos.db.DateAdjustmentEntity
 import com.meenbeese.chronos.db.SyncOutboxEntity
-import com.meenbeese.chronos.sync.AlarmSync
+import com.meenbeese.chronos.reminders.AndroidReminders
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
@@ -318,8 +318,9 @@ class AlarmCoordinator private constructor(context: Context, private val databas
         var syncChanged = false
         alarms.forEach { alarm ->
             val alarmAdjustments = dao.adjustments(alarm.id).map { it.toModel() }
-            val result = ScheduleCalculator.next(alarm.toData(), alarmAdjustments, calendar)
-            if (result.nextAt == null) {
+            val result = ScheduleCalculator.next(alarm.toData(), alarmAdjustments, calendar, zone = zone)
+            val nextAt = result.nextAt
+            if (nextAt == null) {
                 AlarmScheduler.cancel(context, alarm.id)
                 if (alarm.isEnabled && alarm.rule == AlarmRule.ONCE.name && result.problem == null) {
                     val onceDate = alarm.oneShotDate?.let(LocalDate::parse)
@@ -333,7 +334,7 @@ class AlarmCoordinator private constructor(context: Context, private val databas
                     }
                 }
             } else {
-                AlarmScheduler.schedule(context, alarm.id, result.nextAt)
+                AlarmScheduler.schedule(context, alarm.id, nextAt)
             }
         }
         if (syncChanged) enqueueSync()
@@ -435,13 +436,16 @@ class AlarmCoordinator private constructor(context: Context, private val databas
             }
         }
         refresh()
+        if (context.getSystemService(android.os.UserManager::class.java).isUserUnlocked) {
+            AndroidReminders.alarms(context).refreshLocalStatus()
+        }
         enqueueSync()
     }
 
     private suspend fun disableExpiredOnce(alarm: AlarmEntity): Boolean =
         database.withTransaction {
             val current = dao.getAlarmById(alarm.id) ?: return@withTransaction false
-            if (!current.isEnabled || current.rule != AlarmRule.ONCE.name) return@withTransaction false
+            if (!current.isEnabled || current.rule != AlarmRule.ONCE.name || current.revision != alarm.revision) return@withTransaction false
             dao.update(current.copy(isEnabled = false))
             true
         }
@@ -462,6 +466,7 @@ class AlarmCoordinator private constructor(context: Context, private val databas
             AdjustmentMode.PAUSE -> require(adjustment.value == 0) { "暂停调整不接受数值" }
             AdjustmentMode.SHIFT -> require(adjustment.value in -1439..1439) { "时间偏移必须在 -1439 至 1439 分钟之间" }
             AdjustmentMode.TIME -> require(adjustment.value in 0..1439) { "指定时间必须在 0 至 1439 分钟之间" }
+            AdjustmentMode.INCLUDE, AdjustmentMode.SKIP -> require(start == end && adjustment.value == 0) { "响铃日例外只能设置一天" }
         }
     }
 
@@ -551,7 +556,7 @@ class AlarmCoordinator private constructor(context: Context, private val databas
 
     private fun coverageBoundary(): Long = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
 
-    private fun enqueueSync() { if (live) AlarmSync.enqueue(context) }
+    private fun enqueueSync() { if (live) AndroidReminders.enqueueSync(context) }
 
     private fun parseDate(value: String): LocalDate = try {
         LocalDate.parse(value)

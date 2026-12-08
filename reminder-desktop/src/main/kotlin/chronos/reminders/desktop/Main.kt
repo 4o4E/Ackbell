@@ -9,13 +9,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import chronos.reminders.Item
 import chronos.reminders.ReminderClient
-import chronos.reminders.ui.ReminderScreen
+import chronos.reminders.ReleasePlatform
+import chronos.reminders.ui.RuleWorkspace
+import chronos.reminders.ui.WorkspaceRequest
+import chronos.reminders.ui.SettingRow
+import chronos.reminders.ui.SettingGroup
+import chronos.reminders.ui.rememberAppUpdate
+import androidx.compose.material3.Switch
 import java.awt.Color
 import java.awt.Font
 import java.awt.MouseInfo
@@ -26,6 +31,7 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.io.File
+import java.nio.file.Path
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.Base64
@@ -37,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -62,7 +69,8 @@ fun main(args: Array<String>) {
         return
     }
     application {
-        val client = androidx.compose.runtime.remember { desktopClient() }
+        val pendingSync = androidx.compose.runtime.remember { Channel<Unit>(Channel.CONFLATED) }
+        val client = androidx.compose.runtime.remember { desktopClient { pendingSync.trySend(Unit) } }
         val mainScope = androidx.compose.runtime.rememberCoroutineScope()
         val visible = androidx.compose.runtime.remember {
             androidx.compose.runtime.mutableStateOf(!args.contains("--background") || initialActivation != null)
@@ -117,7 +125,7 @@ fun main(args: Array<String>) {
             }
         }
         val runtime = androidx.compose.runtime.remember(client) {
-            DesktopRuntime(client, launcher, handleUiEvent)
+            DesktopRuntime(client, launcher, pendingSync, handleUiEvent)
         }
         val instanceServer = androidx.compose.runtime.remember(handleUiEvent) {
             DesktopInstanceServer { event ->
@@ -168,10 +176,28 @@ fun main(args: Array<String>) {
                 }
             }
             AckbellTheme {
+                val version = androidx.compose.runtime.remember {
+                    checkNotNull(object {}.javaClass.getResource("/ackbell-version.txt")).readText().trim()
+                }
+                val appPath = androidx.compose.runtime.remember(launcher) { Path.of(launcher).toAbsolutePath().normalize() }
+                val packaged = androidx.compose.runtime.remember(appPath) { appPath.fileName.toString() == "Ackbell.exe" && isPackagedInstall(appPath.parent) }
+                val updates = rememberAppUpdate(version, ReleasePlatform.Windows)
                 Column(Modifier.fillMaxSize()) {
                     runtimeError.value?.let { Text(it, Modifier.padding(12.dp)) }
-                    key(openSequence.intValue) {
-                        ReminderScreen(control = client, openItem = openItem.value)
+                    RuleWorkspace(client, client.alarmRemote,
+                        openItem.value?.let { WorkspaceRequest(openSequence.intValue.toLong(), reminder = it) },
+                        onRefresh = runtime::syncNow) {
+                        SettingGroup("Windows") {
+                            SettingRow("登录时静默启动",
+                                trailingContent = { Switch(autoStart.value, { runtime.setAutoStart(it) }, enabled = allowAutoStart) })
+                        }
+                        SettingGroup("版本与更新") {
+                            SettingRow("版本号", description = version)
+                            if (packaged) updates.Rows { asset, progress ->
+                                prepareWindowsUpdate(appPath, asset, progress)
+                                exitApplication()
+                            }
+                        }
                     }
                 }
             }
@@ -182,6 +208,7 @@ fun main(args: Array<String>) {
 private class DesktopRuntime(
     private val client: ReminderClient,
     private val launcher: String,
+    private val pendingSync: Channel<Unit>,
     private val onEvent: (BridgeEvent) -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -196,12 +223,16 @@ private class DesktopRuntime(
         loop = scope.launch {
             try {
                 client.load()
+                client.alarmRemote.loadAlarms()
                 loaded.complete(Unit)
                 bridge.start(launcher)
                 initialActivation?.let(::handleEvent)
                 client.tick()
                 syncQuietly()
                 reconcile()
+                launch {
+                    for (signal in pendingSync) syncQuietly()
+                }
                 var lastSync = System.currentTimeMillis()
                 while (isActive) {
                     if (!bridge.isRunning()) {
@@ -269,9 +300,14 @@ private class DesktopRuntime(
         }
     }
 
-    private suspend fun syncQuietly() = syncLock.withLock {
+    suspend fun syncNow() = syncLock.withLock {
+        client.sync()
+        client.alarmRemote.syncAlarms()
+    }
+
+    private suspend fun syncQuietly() {
         try {
-            client.sync()
+            syncNow()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {

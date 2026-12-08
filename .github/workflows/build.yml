@@ -80,7 +80,12 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - uses: gradle/actions/setup-gradle@v4
-      - run: .\gradlew.bat :reminder-desktop:createDistributable --configure-on-demand --no-configuration-cache
+      - name: Test Windows update replacement and rollback
+        run: dotnet run --project reminder-desktop/native-test/WindowsUpdate.Tests.csproj --configuration Release
+      - name: Test shared UI offscreen and package Windows
+        env:
+          JAVA_TOOL_OPTIONS: '-Djava.awt.headless=true'
+        run: .\gradlew.bat :reminder-ui:jvmTest :reminder-desktop:test :reminder-desktop:createDistributable --configure-on-demand --no-configuration-cache
       - name: Zip application image
         if: github.ref_type == 'tag'
         run: |

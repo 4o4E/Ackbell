@@ -59,6 +59,25 @@ class AlarmDatabaseMigrationTest {
         migrated.close()
     }
 
+    @Test fun v2RuleKeepsItsLocalKeyAndScheduleWhenAddingReplicaStorage() {
+        val name = "alarm-replica-migration"
+        helper.createDatabase(name, 2).use { db ->
+            db.execSQL("INSERT INTO alarms(id,name,timeInMillis,isEnabled,days,isVibrate,sound,rule,oneShotDate,timeMinute,revision) VALUES(13,'wake',1800000000000,1,'0,1,0,0,0,0,0',1,'device-tone','WEEKLY',NULL,520,7)")
+            db.execSQL("INSERT INTO alarm_overrides(alarmId,startDate,endDate,mode,value) VALUES(13,'2026-12-05','2026-12-06','SHIFT',10)")
+            db.execSQL("INSERT INTO alarm_links(alarmId,entityId,name,offsetMinutes) VALUES(13,'script.wake','启动电脑',-5)")
+        }
+        helper.runMigrationsAndValidate(name, 3, true, AlarmDatabase.MIGRATION_2_3).use { db ->
+            db.query("SELECT a.id,a.sound,o.value,l.offsetMinutes FROM alarms a JOIN alarm_overrides o ON a.id=o.alarmId JOIN alarm_links l ON a.id=l.alarmId").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(13, it.getInt(0))
+                assertEquals("device-tone", it.getString(1))
+                assertEquals(10, it.getInt(2))
+                assertEquals(-5, it.getInt(3))
+            }
+            db.query("SELECT id FROM alarm_replicas").use { assertFalse(it.moveToFirst()) }
+        }
+    }
+
     private fun assertLegacyRow(
         cursor: Cursor,
         time: Long,

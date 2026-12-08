@@ -1,116 +1,192 @@
 package com.meenbeese.chronos.activities
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import chronos.reminders.ui.AckbellTheme
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
+import chronos.reminders.AlarmSound
+import chronos.reminders.ReleasePlatform
+import chronos.reminders.ui.AckbellTheme
+import chronos.reminders.ui.RuleWorkspace
+import chronos.reminders.ui.SettingDivider
+import chronos.reminders.ui.SettingGroup
+import chronos.reminders.ui.SettingRow
+import chronos.reminders.ui.WorkspaceRequest
+import chronos.reminders.ui.rememberAppUpdate
 import com.meenbeese.chronos.BuildConfig
-import com.meenbeese.chronos.debug.DebugSandbox
-import com.meenbeese.chronos.debug.DebugPanel
-import com.meenbeese.chronos.debug.rememberDebugPanel
 import com.meenbeese.chronos.alarm.AlarmCoordinator
 import com.meenbeese.chronos.db.AlarmSerdes
+import com.meenbeese.chronos.debug.DebugActions
+import com.meenbeese.chronos.debug.DebugEntryGesture
+import com.meenbeese.chronos.debug.DebugSandbox
 import com.meenbeese.chronos.reminders.AndroidReminders
-import com.meenbeese.chronos.reminders.ReminderActivity
-import com.meenbeese.chronos.sync.*
-import com.meenbeese.chronos.ui.screens.AlarmHubScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    private var request by mutableStateOf<Intent?>(null)
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); request = intent }
+    private var request by mutableStateOf<WorkspaceRequest?>(null)
+    private var sequence = 0L
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); accept(intent) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState); request = intent
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        setContent { AckbellTheme { Schedule(request) } }
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        accept(intent)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        setContent { AckbellTheme { Schedule() } }
     }
-    @Composable private fun Schedule(incoming: Intent?) {
+
+    private fun accept(intent: Intent) {
+        val p = intent.data?.takeIf { it.scheme == "chronos-reminder" && it.authority == "record" }?.pathSegments
+        val at = p?.getOrNull(1)?.toLongOrNull()
+        if (p?.size == 3 && at != null && intent.action == "detail") {
+            request = WorkspaceRequest(++sequence, reminder = p[0] to at)
+        } else if (intent.action == AlarmClock.ACTION_SET_ALARM) {
+            val hour = intent.getIntExtra(AlarmClock.EXTRA_HOUR, -1)
+            val minute = intent.getIntExtra(AlarmClock.EXTRA_MINUTES, -1)
+            request = WorkspaceRequest(++sequence, alarmMinute = (hour * 60 + minute).takeIf { hour in 0..23 && minute in 0..59 }, createAlarm = true)
+        }
+    }
+
+    @Composable private fun Schedule() {
         val sandbox = DebugSandbox.active
-        val alarms = sandbox?.alarms ?: remember { AlarmCoordinator.get(this) }
-        val plans by remember(alarms) { alarms.observePlans() }.collectAsState(emptyList())
-        val liveClient = remember { AndroidReminders.client(this) }
-        val client = sandbox?.reminders ?: liveClient
-        val reminders by client.view.collectAsState()
-        val debugPanel = rememberDebugPanel()
-        var error by remember { mutableStateOf<String?>(null) }; val scope = rememberCoroutineScope()
-        fun action(block: suspend () -> Unit) { scope.launch { try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.localizedMessage ?: e.javaClass.simpleName } } }
-        var settings by remember { mutableStateOf(false) }; var ha by remember { mutableStateOf<HaSettings?>(null) }; var scripts by remember { mutableStateOf(emptyList<HaScript>()) }; var haError by remember { mutableStateOf<String?>(null) }
-        suspend fun refreshScripts() {
-            if (sandbox != null) return
-            try { scripts = if (ha != null) HaConnection.scripts(this) else emptyList(); haError = null }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { scripts = emptyList(); haError = e.localizedMessage ?: "家居服务无法连接" }
+        val client = remember { AndroidReminders.client(this) }
+        val live = remember { AndroidReminders.alarms(this) }
+        val debugGesture = remember { DebugEntryGesture() }
+        val debugBuild = BuildConfig.BUILD_TYPE == "debug"
+        val updates = rememberAppUpdate(BuildConfig.VERSION_NAME, ReleasePlatform.Android)
+        val installUpdate = rememberAndroidInstaller(this)
+        val snackbar = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
+        var error by remember { mutableStateOf<String?>(null) }
+        var refresh by remember { mutableLongStateOf(0) }
+        fun operation(block: suspend () -> Unit) {
+            scope.launch {
+                try { error = null; block() } catch (failure: CancellationException) { throw failure }
+                catch (failure: Exception) { error = failure.message ?: "操作未完成" }
+            }
         }
-        LaunchedEffect(sandbox) {
-            if (sandbox == null) {
-                action { alarms.refresh() }
-                action { ha = HaConnection.load(this@MainActivity) }
-                action { liveClient.load(); if (liveClient.view.value.connected) AndroidReminders.resumeSync(this@MainActivity) }
-            } else { ha = null; scripts = emptyList(); haError = null }
+        LaunchedEffect(Unit) { client.load(); live.load(); if (client.view.value.connected) AndroidReminders.resumeSync(this@MainActivity) }
+        val backup = remember { AlarmSerdes() }
+        val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) operation {
+            val (json, _) = backup.exportAlarmDataAsJson(this).fold({ throw it }, { it })
+            withContext(Dispatchers.IO) { requireNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(json) } }
+        } }
+        val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) operation {
+            val json = withContext(Dispatchers.IO) { requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() } }
+            backup.importAlarmDataFromJson(this, json).fold({ throw it }, {}); live.reloadLocalBackup()
+        } }
+        var ringResult by remember { mutableStateOf<((AlarmSound?) -> Unit)?>(null) }
+        val ringIntent = remember {
+            Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                .putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
         }
-        LaunchedEffect(ha, sandbox) { refreshScripts() }
-        BackHandler(settings) { settings = false }
-        if (settings) {
-            val backup = remember { AlarmSerdes() }
-            val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) action {
-                val (json, _) = backup.exportAlarmDataAsJson(this).fold({ throw it }, { it }); withContext(Dispatchers.IO) { requireNotNull(contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use { it.write(json) } }
-            } }
-            val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) action {
-                val json = withContext(Dispatchers.IO) { requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() } }; backup.importAlarmDataFromJson(this,json).fold({ throw it }, {})
-            } }
-            Surface(Modifier.fillMaxSize()) { Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("设置",style=MaterialTheme.typography.headlineMedium)
-                ListItem(headlineContent = { Text("提醒与后端连接") },
-                    supportingContent = { Text(if (reminders.connected) "已连接 · ${reminders.device.name}" else "填写服务地址和访问令牌") },
-                    modifier = Modifier.clickable { startActivity(Intent(this@MainActivity, ReminderActivity::class.java)) })
-                Button({ export.launch("ackbell-alarms.json") }, enabled = sandbox == null) { Text("导出闹钟") }
-                OutlinedButton({ restore.launch(arrayOf("application/json","text/plain")) }, enabled = sandbox == null) { Text("从备份替换闹钟") }
-                OutlinedButton({ startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName)) }) { Text("通知权限") }
-                if (Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) OutlinedButton({ startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) }) { Text("允许精确闹钟") }
-                if (Build.VERSION.SDK_INT >= 34 && !getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) OutlinedButton({ startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:$packageName"))) }) { Text("允许锁屏响铃界面") }
-                HorizontalDivider()
-                val version = "版本 ${BuildConfig.VERSION_NAME}" + if (BuildConfig.BUILD_TYPE == "debug") " · Debug" else ""
-                ListItem(headlineContent = { Text(version) },
-                    modifier = if (BuildConfig.BUILD_TYPE == "debug") Modifier.clickable { debugPanel.tapVersion() } else Modifier)
-                TextButton({ settings = false }) { Text("返回安排") }; error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
-            } }
-        } else key(incoming, sandbox) {
-            AlarmHubScreen(plans=plans, reminderView=reminders, onToggleReminder={ rule, enabled -> action { client.saveRules(reminders.version,reminders.rules.map { if(it.id==rule.id) it.copy(enabled=enabled) else it }) } },
-                onSaveReminder = { snapshot, id, updated ->
-                    client.saveRules(snapshot.version, snapshot.rules.mapNotNull { if (it.id == id) updated else it })
-                },
-                scripts=if (sandbox == null) scripts else emptyList(), haConfigured=sandbox == null && ha!=null, haSettings=ha.takeIf { sandbox == null }, haError=haError.takeIf { sandbox == null },
-                startWithEditor=incoming?.action==AlarmClock.ACTION_SET_ALARM,
-                initialHour=incoming?.getIntExtra(AlarmClock.EXTRA_HOUR,-1)?.takeIf { it in 0..23 }, initialMinute=incoming?.getIntExtra(AlarmClock.EXTRA_MINUTES,-1)?.takeIf { it in 0..59 }, operationError=error,onDismissError={error=null},
-                onCreateAlarm={ alarms.saveAlarm(it) },onUpdateAlarm={ alarms.saveAlarm(it) },onDeleteAlarm={ action { alarms.deleteAlarm(it) } },onEnabled={ id,v -> action { alarms.setEnabled(id,v) } },
-                onSaveAdjustment={ alarms.saveAdjustment(it) },onPreviewAdjustment=alarms::previewAdjustment,onDeleteAdjustment={ action { alarms.deleteAdjustment(it) } },onSaveLink={ alarms.saveLink(it) },onDeleteLink={ action { alarms.deleteLink(it) } },
-                onSaveHa={ check(sandbox == null) { "测试模式不连接 Home Assistant" }; HaConnection.save(this,it); ha=it; AlarmSync.enqueue(this) },onClearHa={ if (sandbox == null) action { HaConnection.clear(this@MainActivity); ha=null } },
-                onRefreshScripts={ action { refreshScripts() } },onRefreshHolidays={ action { check(sandbox == null) { "测试模式不联网更新日历" }; alarms.refreshHolidays() } },
-                onSync={ if (sandbox == null) action { AlarmSync.syncNow(this@MainActivity); alarms.refresh() } },onOpenSettings={settings=true})
+        val hasRingPicker = remember(ringIntent) { ringIntent.resolveActivity(packageManager) != null }
+        val ringPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val select = ringResult
+            ringResult = null
+            if (result.resultCode == Activity.RESULT_OK && result.data != null && select != null) {
+                val uri = IntentCompat.getParcelableExtra(requireNotNull(result.data), RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+                scope.launch {
+                    try { select(uri?.let { live.pickerSound(it) }) }
+                    catch (failure: CancellationException) { throw failure }
+                    catch (failure: Exception) { snackbar.showSnackbar(failure.message ?: "无法读取所选铃声") }
+                }
+            }
         }
-        if (BuildConfig.BUILD_TYPE == "debug") DebugPanel(debugPanel, onReturnToSchedule = { error = null; settings = false })
+        val connection by client.view.collectAsState()
+        RuleWorkspace(
+            sandbox?.reminders ?: client, sandbox?.alarms ?: live, request.takeIf { sandbox == null }, refresh,
+            snackbarHostState = snackbar,
+            pickLocalSound = if (sandbox == null && hasRingPicker) {
+                { selected, accept ->
+                    scope.launch {
+                        if (ringResult != null) return@launch
+                        ringResult = accept
+                        try {
+                            val uri = selected?.let { live.pickerUri(it) }
+                            ringPicker.launch(Intent(ringIntent).putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, uri))
+                        } catch (failure: CancellationException) { throw failure }
+                        catch (failure: Exception) {
+                            ringResult = null
+                            snackbar.showSnackbar(failure.message ?: "无法打开系统铃声选择")
+                        }
+                    }
+                }
+            } else null,
+            globalFloatingAction = sandbox?.let { testing ->
+                {
+                    DebugActions(
+                        onFill = { operation { testing.fill(); refresh++ } },
+                        onClear = { operation { testing.clear(); refresh++ } },
+                        onExit = {
+                            DebugSandbox.exit()
+                            snackbar.currentSnackbarData?.dismiss()
+                            scope.launch { snackbar.showSnackbar("已退出测试模式") }
+                        }
+                    )
+                }
+            }
+        ) {
+            SettingGroup("闹钟") {
+                SettingRow("更新工作日日历", enabled = sandbox == null,
+                    onClick = { operation { AlarmCoordinator.get(this@MainActivity).refreshHolidays(); live.load() } })
+                if (Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) {
+                    SettingDivider()
+                    SettingRow("允许精确闹钟", onClick = { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) })
+                }
+                if (Build.VERSION.SDK_INT >= 34 && !getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) {
+                    SettingDivider()
+                    SettingRow("允许锁屏响铃界面", onClick = { startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) })
+                }
+            }
+            SettingGroup("通知") {
+                SettingRow("通知权限", onClick = { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) })
+            }
+            SettingGroup("备份") {
+                SettingRow("导出本机闹钟", enabled = sandbox == null, onClick = { export.launch("ackbell-alarms.json") })
+                SettingDivider()
+                SettingRow("从备份替换本机闹钟", enabled = sandbox == null && !connection.connected,
+                    onClick = { restore.launch(arrayOf("application/json", "text/plain")) })
+            }
+            SettingGroup("版本与更新") {
+                SettingRow("版本号", description = BuildConfig.VERSION_NAME + if (debugBuild) " · Debug" else "",
+                    onClick = if (debugBuild && sandbox == null) {
+                        {
+                            if (debugGesture.tap()) {
+                                request = null
+                                DebugSandbox.enter()
+                                scope.launch { snackbar.showSnackbar("已进入测试模式，正式数据不受影响") }
+                            }
+                        }
+                    } else null)
+                if (BuildConfig.BUILD_TYPE == "release") updates.Rows(installUpdate)
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
     }
 }

@@ -18,9 +18,10 @@ import java.time.format.DateTimeFormatter
         DateAdjustmentEntity::class,
         AlarmLinkEntity::class,
         SyncOutboxEntity::class,
-        HolidayDayEntity::class
+        HolidayDayEntity::class,
+        AlarmReplicaEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -70,6 +71,13 @@ abstract class AlarmDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS alarm_replicas (id TEXT NOT NULL PRIMARY KEY, localId INTEGER, revision INTEGER NOT NULL, pending TEXT, conflict INTEGER NOT NULL)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_alarm_replicas_localId ON alarm_replicas(localId)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AlarmDatabase? = null
 
@@ -87,7 +95,7 @@ abstract class AlarmDatabase : RoomDatabase() {
                     deviceContext,
                     AlarmDatabase::class.java,
                     DATABASE_NAME
-                ).addMigrations(MIGRATION_1_2).build()
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
                 INSTANCE = instance
                 instance
             }

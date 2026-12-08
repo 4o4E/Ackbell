@@ -41,3 +41,12 @@ data class HolidayDayEntity(
     val type: String,
     val sourceVersion: String
 )
+
+@Entity(tableName = "alarm_replicas", indices = [Index(value = ["localId"], unique = true)])
+data class AlarmReplicaEntity(
+    @PrimaryKey val id: String,
+    val localId: Int?,
+    val revision: Long,
+    val pending: String? = null,
+    val conflict: Boolean = false
+)

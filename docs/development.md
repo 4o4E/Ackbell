@@ -5,7 +5,7 @@
 - [产品与架构决定](decisions.md)：本地闹钟、跨设备提醒的边界，以及界面测试方式。
 - [提醒服务](reminder-server.md)：镜像构建、YAML 规则、同步接口、持久化及验收。
 - [Windows 客户端](windows.md)：构建免安装包、托盘和系统通知、实机验证及卸载清理。
-- [Home Assistant 集成](home-assistant.md)：脚本允许列表、同步协议及隔离实例验证。
+- [Home Assistant 联动](home-assistant.md)：后端配置、旧调度迁移和隔离验证。
 - [项目级 OpenSpec 技能](../.agents/skills/)用于创建、实施和归档变更；OMP 的 `/opsx-*` 命令定义单独保存在 [`.omp/commands/`](../.omp/commands/)。
 
 ## Android 构建与验证
@@ -24,11 +24,11 @@ adb -s <设备序列号> install -r app/build/outputs/apk/androidTest/debug/app-
 adb -s <设备序列号> shell am instrument -w -r com.meenbeese.chronos.debug.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-在普通 **Debug** 包的「设置」连续点版本号五次，打开「调试工具」，并显示应用内浮动按钮。「填充测试数据」加载起床闹钟、临时日期调整、四条提醒规则和通知历史；「清空测试数据」只清空测试区；「退出测试模式」切回正常数据。测试数据在当前进程内有效，不注册系统闹钟、不发通知或连接 HA。`dev` 和 `release` 只显示版本号，不开放调试入口。
+在 **Debug** 包的「设置」连续点版本号五次，直接进入独立测试模式。界面短暂提示，不自动打开菜单；右下角「测试模式」提供「填充测试数据」「清空测试数据」「退出测试模式」。填充会加载起床闹钟、日期调整、四条提醒规则和通知历史。测试数据仅在当前进程有效，不注册系统闹钟、不发通知或连接 HA。`dev` 和 `release` 只显示版本号。
 
 本地响铃通过 `AlarmManager.setAlarmClock` 注册，前台服务负责播放和振动，网络同步在解锁后初始化。验证离线响铃时应关闭网络、重启设备，不打开应用，在锁屏状态观察响铃和停止操作；不要用收到后台任务日志代替响铃验证。
 
-闹钟备份不含凭证或同步状态。导入先校验整个 JSON，再通过事务替换闹钟、调整及关联，随后更新系统计划和 HA 快照。旧列表缺少 `timeMinute` 时从原时间戳恢复本地时分，根据星期标记恢复重复规则；未指定日期的一次性闹钟使用下一次本地发生日期。工作日日历来自 [Homalos/chinese-days](https://github.com/Homalos/chinese-days)，版本与许可证随应用资源保存。
+闹钟备份不含凭证或同步状态。导入先校验整个 JSON，再替换本机闹钟、调整及关联；仅尚未连接跨设备服务的设备可直接替换本机规则。工作日日历来自 [Homalos/chinese-days](https://github.com/Homalos/chinese-days)，Windows 与 Android 使用同一计算逻辑，执行设备以其本机工作日数据为准。
 
 ## 签名与发布
 

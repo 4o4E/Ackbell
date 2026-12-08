@@ -1,41 +1,28 @@
 package com.meenbeese.chronos.debug
 
-import android.content.Context
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
 import chronos.reminders.*
 import com.meenbeese.chronos.BuildConfig
-import com.meenbeese.chronos.alarm.*
-import com.meenbeese.chronos.data.AlarmData
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Calendar
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 
-internal class DebugSandbox private constructor(context: Context) {
-    val alarms = AlarmCoordinator.sandbox(context)
+internal class DebugSandbox private constructor() {
+    val alarms = SandboxAlarms()
     val reminders = SandboxReminders()
 
     suspend fun fill() {
-        val clock = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 8); set(Calendar.MINUTE, 40) }
-        val alarm = AlarmData(id = 1, name = "起床", time = clock, rule = AlarmRule.CHINA_WORKDAY, isVibrate = false)
-        alarms.replaceFromBackup(listOf(alarm), emptyList(), emptyList())
-        alarms.currentPlans().single().nextBaseDate?.let {
-            val end = LocalDate.parse(it).plusDays(2).toString()
-            alarms.saveAdjustment(DateAdjustment(alarmId = 1, startDate = it, endDate = end, mode = AdjustmentMode.SHIFT, value = 17))
-        }
+        alarms.fill()
         reminders.fill()
     }
 
     suspend fun clear() {
-        alarms.replaceFromBackup(emptyList(), emptyList(), emptyList())
+        alarms.clear()
         reminders.clear()
     }
 
@@ -43,14 +30,37 @@ internal class DebugSandbox private constructor(context: Context) {
         var active by mutableStateOf<DebugSandbox?>(null)
             private set
 
-        suspend fun fill(context: Context) {
+        fun enter() {
             check(BuildConfig.BUILD_TYPE == "debug")
-            val sandbox = active ?: DebugSandbox(context)
-            sandbox.fill()
-            active = sandbox
+            active = DebugSandbox()
         }
 
         fun exit() { active = null }
+    }
+}
+
+internal class SandboxAlarms : SharedAlarmControl {
+    private val device = AlarmDevice("debug-phone", "测试手机", listOf(AlarmSound(DEFAULT_ALARM_SOUND, "设备默认铃声")))
+    private val state = MutableStateFlow(AlarmView(localDevice = device, devices = listOf(device)))
+    override val alarms = state
+    private val calendar = AlarmCalendar((2024..2099).toSet(), emptySet(), emptySet())
+    suspend fun fill() {
+        val rule = AlarmRuleData("debug-wake", device.id, "起床", 520, AlarmRepeat.CHINA_WORKDAY)
+        val day = previewAlarm(rule).baseDate
+        val adjusted = if (day == null) rule else rule.copy(adjustments = listOf(
+            AlarmAdjustment(day, LocalDate.parse(day).plusDays(2).toString(), AlarmChange.SHIFT, 17)))
+        clear()
+        saveAlarm(AlarmWrite(adjusted, 0))
+    }
+    fun clear() { state.value = state.value.copy(records = emptyList()) }
+    override suspend fun syncAlarms() = Unit
+    override suspend fun resolveAlarm(id: String, keepLocal: Boolean) = Unit
+    override suspend fun previewAlarm(rule: AlarmRuleData) = AlarmSchedule.next(rule.timing(), rule.adjustments, calendar)
+    override suspend fun saveAlarm(write: AlarmWrite) {
+        validateAlarmRule(write.rule)
+        val record = AlarmRecord(write.rule, write.revision + 1, device.id, deleted = write.deleted,
+            applied = write.revision + 1, nextAt = previewAlarm(write.rule).nextAt)
+        state.value = state.value.copy(records = state.value.records.filterNot { it.rule.id == write.rule.id } + record)
     }
 }
 
@@ -98,54 +108,27 @@ internal class SandboxReminders : ReminderControl {
     }
 }
 
-internal class DebugPanelState {
+internal class DebugEntryGesture {
     private var taps = 0
-    var unlocked by mutableStateOf(false)
-        private set
-    var visible by mutableStateOf(false)
 
-    fun tapVersion() {
-        if (!unlocked && ++taps < 5) return
-        unlocked = true
-        visible = true
+    fun tap(): Boolean {
+        if (++taps != 5) return false
+        taps = 0
+        return true
     }
 }
 
-@Composable internal fun rememberDebugPanel() = remember { DebugPanelState() }
-
 @Composable
-internal fun DebugPanel(state: DebugPanelState, onReturnToSchedule: () -> Unit) {
-    if (!state.unlocked) return
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    val sandbox = DebugSandbox.active
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    fun runAction(action: suspend () -> Unit) {
-        busy = true
-        error = null
-        scope.launch {
-            try { action(); state.visible = false; onReturnToSchedule() }
-            catch (failure: CancellationException) { throw failure }
-            catch (failure: Exception) { error = failure.message ?: "测试操作失败" }
-            finally { busy = false }
+internal fun DebugActions(onFill: () -> Unit, onClear: () -> Unit, onExit: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FloatingActionButton(onClick = { open = true }, shape = CircleShape) {
+            Icon(Icons.Filled.BugReport, contentDescription = "测试模式")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("填充测试数据") }, onClick = { open = false; onFill() })
+            DropdownMenuItem(text = { Text("清空测试数据") }, onClick = { open = false; onClear() })
+            DropdownMenuItem(text = { Text("退出测试模式") }, onClick = { open = false; onExit() })
         }
     }
-    Box(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), contentAlignment = Alignment.BottomStart) {
-        FloatingActionButton(onClick = { state.visible = true }) { Text(if (sandbox == null) "调试" else "测试模式", Modifier.padding(horizontal = 12.dp)) }
-    }
-    if (state.visible) AlertDialog(
-        onDismissRequest = { if (!busy) state.visible = false },
-        title = { Text("调试工具") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("仅在当前进程预览；测试数据不触发闹钟、通知或家居任务。")
-                Button(onClick = { runAction { DebugSandbox.fill(context) } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("填充测试数据") }
-                OutlinedButton(onClick = { runAction { checkNotNull(sandbox).clear() } }, enabled = !busy && sandbox != null, modifier = Modifier.fillMaxWidth()) { Text("清空测试数据") }
-                if (sandbox != null) TextButton(onClick = { runAction { DebugSandbox.exit() } }, enabled = !busy) { Text("退出测试模式") }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = { TextButton(onClick = { state.visible = false }, enabled = !busy) { Text("关闭") } }
-    )
 }

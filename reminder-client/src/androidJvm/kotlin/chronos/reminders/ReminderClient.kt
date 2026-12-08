@@ -18,6 +18,9 @@ class ReminderClient(private val db:ReminderDatabase,private val secrets:SecretS
     private val dao=db.dao(); private val local=Mutex(); private val network=Mutex()
     private val state=MutableStateFlow(ClientView(Device("", defaultName),"",false,0,emptyList(),emptyList(),emptyList()))
     override val view:StateFlow<ClientView> = state.asStateFlow()
+    val alarmRemote = AlarmRemote(secrets::get, { local.withLock { dao.setting("shared-alarm-cache") } },
+        { payload -> local.withLock { dao.set(Setting("shared-alarm-cache", payload)) } })
+    suspend fun loadIdentity(): Device = local.withLock { identity() }
     private var showHistory=false
     private suspend fun <T> tx(f:suspend ()->T):T=db.useWriterConnection { it.withTransaction(Transactor.SQLiteTransactionType.IMMEDIATE) { f() } }
     private suspend inline fun <reified T> get(k:String,default:T):T=dao.setting(k)?.let { wire.decodeFromString<T>(it) } ?:default

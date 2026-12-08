@@ -10,6 +10,8 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.work.*
+import com.meenbeese.chronos.alarm.AndroidAlarmControl
+import com.meenbeese.chronos.activities.MainActivity
 import chronos.reminders.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -22,6 +24,9 @@ object AndroidReminders {
     private const val TAG="reminder/"
     private val rendering=Mutex()
     private var singleton:ReminderClient?=null
+    private var alarmSingleton: AndroidAlarmControl? = null
+    @Synchronized internal fun alarms(ctx: Context): AndroidAlarmControl =
+        alarmSingleton ?: AndroidAlarmControl(ctx.applicationContext, client(ctx)).also { alarmSingleton = it }
     @Synchronized fun client(ctx:Context):ReminderClient {
         singleton?.let { return it }; val c=ctx.applicationContext
         val db=Room.databaseBuilder<ReminderDatabase>(c,c.noBackupFilesDir.resolve("reminder-cache.db").absolutePath)
@@ -36,10 +41,13 @@ object AndroidReminders {
     private fun constraints()=Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     private fun periodic(c:Context) { WorkManager.getInstance(c).enqueueUniquePeriodicWork("reminder-periodic",ExistingPeriodicWorkPolicy.KEEP,PeriodicWorkRequestBuilder<ReminderSyncWorker>(15,TimeUnit.MINUTES).setConstraints(constraints()).build()) }
     fun resumeSync(c:Context) { periodic(c); enqueueSync(c) }
-    fun enqueueSync(c:Context) { WorkManager.getInstance(c).enqueueUniqueWork("reminder-upload",ExistingWorkPolicy.APPEND_OR_REPLACE,OneTimeWorkRequestBuilder<ReminderSyncWorker>().setConstraints(constraints()).build()) }
+    fun enqueueSync(c:Context) {
+        if (!c.getSystemService(android.os.UserManager::class.java).isUserUnlocked) return
+        WorkManager.getInstance(c).enqueueUniqueWork("reminder-upload",ExistingWorkPolicy.APPEND_OR_REPLACE,OneTimeWorkRequestBuilder<ReminderSyncWorker>().setConstraints(constraints()).build())
+    }
     fun enqueueLocal(c:Context) { WorkManager.getInstance(c).enqueueUniqueWork("reminder-render",ExistingWorkPolicy.APPEND_OR_REPLACE,OneTimeWorkRequestBuilder<ReminderLocalWorker>().build()) }
     private fun intent(c:Context,i:Item,action:String):PendingIntent {
-        val dest=if(action=="detail") ReminderActivity::class.java else ReminderReceiver::class.java
+        val dest=if(action=="detail") MainActivity::class.java else ReminderReceiver::class.java
         val intent=Intent(c,dest).setAction(action).setData(Uri.Builder().scheme("chronos-reminder").authority("record").appendPath(i.ruleId).appendPath(i.at.toString()).appendPath(i.generation.toString()).build())
         val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         return if(action=="detail") PendingIntent.getActivity(c,0,intent,flags) else PendingIntent.getBroadcast(c,0,intent,flags)
@@ -51,12 +59,13 @@ object AndroidReminders {
         val wanted=client.visible().associateBy { "$TAG${it.ruleId}/${it.at}" }
         for(tag in active.keys-wanted.keys) nm.cancel(tag,1)
         if(nm.areNotificationsEnabled()) for((tag,i) in wanted) {
-            if(active[tag]?.notification?.extras?.getLong("chronos-generation",-1)==i.generation && tag!=restored) continue
+            val extras = active[tag]?.notification?.extras
+            if (extras?.getLong("chronos-generation", -1) == i.generation && extras.getBoolean("ackbell-record-route") && tag != restored) continue
             val n=NotificationCompat.Builder(c,CH).setSmallIcon(android.R.drawable.ic_popup_reminder).setContentTitle(i.title).setContentText(i.body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(i.body)).setWhen(i.at).setShowWhen(true).setAutoCancel(false)
                 .setContentIntent(intent(c,i,"detail")).setDeleteIntent(intent(c,i,"dismiss"))
                 .addAction(0,"已读",intent(c,i,"read")).setOnlyAlertOnce(true).setSilent(tag==restored)
-                .addExtras(android.os.Bundle().apply { putLong("chronos-generation",i.generation) }).build()
+                .addExtras(android.os.Bundle().apply { putLong("chronos-generation", i.generation); putBoolean("ackbell-record-route", true) }).build()
             nm.notify(tag,1,n)
         }
         val am=c.getSystemService(AlarmManager::class.java)
@@ -66,8 +75,11 @@ object AndroidReminders {
 }
 
 class ReminderSyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
-    override suspend fun doWork():Result = try { AndroidReminders.client(applicationContext).sync(); Result.success() }
-    catch(e:IOException) { Result.retry() } catch(e:IllegalStateException) { Result.failure() }
+    override suspend fun doWork():Result = try {
+        AndroidReminders.client(applicationContext).sync()
+        AndroidReminders.alarms(applicationContext).syncAlarms()
+        Result.success()
+    } catch(e:IOException) { Result.retry() } catch(e:IllegalStateException) { Result.failure() }
 }
 class ReminderLocalWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
     override suspend fun doWork():Result { AndroidReminders.reconcile(applicationContext); return Result.success() }

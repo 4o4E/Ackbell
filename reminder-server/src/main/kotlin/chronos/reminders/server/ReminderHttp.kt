@@ -32,7 +32,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
-internal fun Application.reminderHttp(service: ReminderService, token: String, maxRequestBytes: Int = MAX_REQUEST_BYTES) {
+internal fun Application.reminderHttp(service: ReminderService, token: String, maxRequestBytes: Int = MAX_REQUEST_BYTES, alarms: AlarmService? = null) {
     install(StatusPages) {
         exception<ServerException> { call, cause ->
             call.respondJson(cause.status, ErrorReply(cause.message ?: "请求无效"))
@@ -67,11 +67,20 @@ internal fun Application.reminderHttp(service: ReminderService, token: String, m
                 service.saveRules(request)
                 call.respond(HttpStatusCode.NoContent)
             }
+            if (alarms != null) {
+                post("/api/alarms/register") {
+                    alarms.register(call.decodeJson(maxRequestBytes))
+                    call.respond(HttpStatusCode.NoContent)
+                }
+                post("/api/alarms/sync") { call.respondJson(HttpStatusCode.OK, alarms.sync(call.decodeJson(maxRequestBytes))) }
+                post("/api/alarms/write") { call.respondJson(HttpStatusCode.OK, alarms.write(call.decodeJson(maxRequestBytes))) }
+                post("/api/alarms/report") { call.respondJson(HttpStatusCode.OK, alarms.report(call.decodeJson(maxRequestBytes))) }
+            }
         }
     }
 }
 
-private suspend fun ApplicationCall.respondJson(status: HttpStatusCode, value: ErrorReply) {
+private suspend inline fun <reified T> ApplicationCall.respondJson(status: HttpStatusCode, value: T) {
     respondBytes(
         ServerJson.encodeToString(value).toByteArray(Charsets.UTF_8),
         ContentType.Application.Json,

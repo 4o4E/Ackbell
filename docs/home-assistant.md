@@ -1,61 +1,18 @@
-# Ackbell Alarm Home Assistant 集成
+# Ackbell 与 Home Assistant 联动
 
-本目录实现 `chronos_alarm` 自定义集成及 Android 同步协议接收端。它只执行用户在 HA 配置流程中明确允许的 `script.*` 实体；手机不能提交服务名、模板、任意实体或脚本代码。生产 HA/WOL 不属于本指南的测试目标。
+Ackbell 后端在到点时调用允许关联的 HA 脚本。HA 中的米家、巴法云虚拟开关及 WOL 脚本保持原样，不需要给 Windows 或 Android 写入 HA 凭证。
 
-## 协议 v1
+## 配置
 
-HA HTTP API 强制 `requires_auth=True`，客户端使用 HA Long-Lived Access Token 的 `Authorization: Bearer <token>`：
+在服务部署目录的 `.env` 填写 `CHRONOS_HA_URL`、`CHRONOS_HA_TOKEN` 和 `CHRONOS_HA_ACTIONS`。最后一项是逗号分隔的 HA 脚本实体（如 `script.wake_pc,script.open_blinds`）。令牌为 HA 长期访问令牌，不是 Ackbell 客户端的访问令牌。建议使用 HTTPS 或受信任的私有网络，并保护服务端 `.env`。
 
-- `GET /api/chronos_alarm/scripts` → `[{"entity_id":"script...","name":"..."}]`，只列出配置流程允许的脚本。
-- `POST /api/chronos_alarm/snapshots`：
+- **新部署**：确认 HA 中没有旧 Ackbell Alarm 调度后，设置 `CHRONOS_HA_LEGACY_CLEARED=true`。
+- **由旧版迁移**：备份 Ackbell 服务卷和 HA 配置。先升级客户端，核对原有闹钟仍在原设备执行，并把需要迁移的既有关联脚本全部加入允许列表。保持新后端的 HA 功能未启用，直到旧调度端停用。然后在 HA 的设备与服务中禁用旧 **Ackbell Alarm** 集成条目，确认集成已卸载并取消其未来回调，最后把 `CHRONOS_HA_LEGACY_CLEARED` 设为 `true`、启用后端配置并重启 Ackbell。停用旧集成不删掉 HA 脚本。不要同时让两个调度端执行同一个任务。
 
-```json
-{
-  "installation_id": "stable-install-uuid",
-  "alarm_id": 7,
-  "revision": 12,
-  "deleted": false,
-  "coverage_until": "2026-11-26T08:00:00Z",
-  "instances": [
-    {"at_utc":"2026-10-28T07:00:00Z","entity_id":"script.wake_house","offset_minutes":-10}
-  ]
-}
-```
+两端在「规则」打开闹钟，选择「关联任务」，输入相对响铃的分钟数。负数提前、正数延后、0 同时。例如明早 08:40 的闹钟关联响铃前 5 分钟开机，电脑在 08:35 开启。执行设备离线时，后端继续使用最后已确认的版本；只有执行设备应用新规则后，后端才替换尚未执行的任务。
 
-所有时间戳为带时区 ISO-8601；Android/core 内部的快照时间是 Unix epoch millis，wire 转为 UTC。一个实例和脚本组合的执行时刻为 `at_utc + offset_minutes`，偏移绝对分钟可跨午夜（例如 00:05 加 -10 分钟为前一日 23:55），HA 不二次计算闹钟规则或日历。基础实例和最终执行时刻都必须严格早于 `coverage_until`，最终执行时刻必须仍在未来；快照过期不补跑。删除用 `deleted:true, instances:[]` tombstone。
+## 验收与边界
 
-HA 按 `installation_id:alarm_id` 持久化完整快照、revision、覆盖边界、删除标记和执行身份。高 revision 原子替换当前安排并取消旧回调；相同 revision/相同内容为幂等重传，同 revision 不同内容返回 HTTP 400；低 revision 不改变数据/任务，响应 `accepted:false` 并回传当前revision和删除状态。响应格式为 `{"accepted":true,"alarm_id":7,"revision":12,"deleted":false,"coverage_until":"...","status":"synced"}`。只有 accepted 且响应 revision 与请求一致才能确认手机 outbox；版本过旧的响应不能确认更新版本。
-
-重启时集成从 HA Store 恢复，只重新安排未来且未过 coverage 的任务。每个执行身份由 installation/alarm/revision/实例/脚本确定，重传不重复安排；触发前再次检查当前 revision，并持久化执行身份。HA 崩溃和设备动作之间不能实现严格 exactly-once：记录执行与调用脚本存在不可原子化窗口，不声称完全一次。已调用的设备动作无法通过后续取消撤回。
-
-HA 拒绝超过当前时刻 30 天加 5 分钟容差的 coverage，避免已认证客户端意外建立无限远安排。
-## 安装到隔离 Home Assistant
-
-前提：Home Assistant Core 2026.10.4（Python 3.14.2 或兼容发行构建）、隔离配置目录、一个用于验证的无副作用脚本实体。测试不得连接用户生产 HA、巴法云或 WOL。
-
-1. 将仓库中的 [chronos_alarm 集成目录](../integrations/home_assistant/custom_components/chronos_alarm) 整目录复制到隔离配置目录的 `custom_components/chronos_alarm/`。不要把 HA 配置/令牌放进本仓库。
-2. 重启隔离 HA，在 **设置 → 设备与服务 → 添加集成** 搜索 **Ackbell Alarm**。
-3. 在集成选项中勾选明确用于验收的 `script.*` 实体。集成拒绝不在该允许列表中的实体。修改允许列表后重新载入集成。
-4. 为隔离实例生成专用的 HA Long-Lived Access Token；只临时传入环境变量，不写入仓库或工作区文件。Android 地址可配置 HTTPS 或用户明确选择的局域网 HTTP；HTTPS 推荐。HTTP 会使 Authorization Bearer Token 在网络中明文传输，不要在公共网络使用。Android 偏好文件由 Keystore 加密并应从云备份/设备迁移排除。
-
-```sh
-export CHRONOS_HA_URL='http://127.0.0.1:18123'
-read -rs -p '隔离实例访问令牌：' CHRONOS_HA_TOKEN
-export CHRONOS_HA_TOKEN
-export CHRONOS_HA_SCRIPT='script.chronos_verify'
-python -m unittest integrations.home_assistant.tests.live_protocol
-```
-
-若隔离 HA 使用自签名 TLS 证书，先配置受信 CA/证书，不要通过关闭 TLS 验证绕过身份校验。测试会验证未认证请求被拒绝、允许列表、当前 revision 接受、重传幂等、旧版本不回退、非法脚本拒绝及 tombstone 不复活。环境变量离开 shell 前清除。
-
-## 真实执行/重启验收
-
-在隔离 HA 中创建计数器 `counter.chronos_runs` 和脚本 `script.chronos_verify`，脚本仅调用 `counter.increment` 增加该计数器，不连接生产设备。通过手机连接同一实例，写入未来几分钟的安排并确认 HA 持久化；观察计数器实际增加一次，再调整响铃时间验证旧任务取消；删除关联并同步验证任务撤销；在未来安排触发前重启 HA，验证恢复后按时执行。跨午夜偏移应核对基础实例日期、最终执行时间及脚本的 `last_triggered`，过期安排重启后不得执行。不要用生产 HA/WOL 测试代替隔离验收。
-
-## 边界与运维
-
-手机离线修改立即影响手机本地响铃，但 HA 继续执行最后已确认的有效安排；应用必须显示未同步。WorkManager 仅在联网后补齐完整未来30天快照，且每日由 Core 产生新 revision 更新 coverage。认证失败通过 Android 状态/通知提示，不重试无效令牌且不影响本地响铃。Android 不保存巴法云密钥。隔离验证完成后删除临时 token，并清理隔离 HA 数据目录。
-
-生产接入时，将已有巴法云虚拟开关/WOL操作放入 HA 脚本并加入允许列表，再在手机对应闹钟中关联该脚本。联动范围由每个闹钟的关联列表决定；不会修改其他小爱音响定时任务或米家内部自动化。
-
-手机“断开连接”只删除本机凭证，HA 已确认的有效安排仍会执行。停止联动应先删除关联并确认同步成功，再删除凭证。
+- 「设备已应用」表示系统调度成功；「家居安排已更新」只表示 Ackbell 接受了新安排，不表示 HA 脚本已执行。已经调用的动作不能用后续改时撤销。
+- 后端持久化家居任务和每次任务的执行状态。重启不补过期任务，回执重放不重复创建同一动作。HTTP 调用后结果不明时会显示错误，不盲目重发。
+- `:reminder-server:test --tests chronos.reminders.server.AlarmServiceTest` 使用临时 SQLite 和可控时钟，验收旧版本保护、唯一设备交接、家居更新顺序、重启及过期。验收真实 HA HTTP 时使用独立服务和只递增测试计数器的脚本，不连接生产米家、巴法云或 WOL。

@@ -16,6 +16,7 @@ interface AlarmDao {
     @Delete suspend fun delete(alarm: AlarmEntity)
     @Query("SELECT * FROM alarms WHERE id = :id") suspend fun getAlarmById(id: Int): AlarmEntity?
     @Query("SELECT * FROM alarms ORDER BY timeInMillis ASC") suspend fun getAllAlarmsDirect(): List<AlarmEntity>
+    @Query("SELECT id FROM alarms WHERE rule = 'ONCE' AND isEnabled = 0") suspend fun disabledOnceIds(): List<Int>
     @Query("SELECT * FROM alarms ORDER BY timeInMillis ASC") fun observeAlarms(): Flow<List<AlarmEntity>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertAdjustment(value: DateAdjustmentEntity): Long
@@ -49,4 +50,9 @@ interface AlarmDao {
     @Query("SELECT * FROM holiday_days") fun observeHolidayDays(): Flow<List<HolidayDayEntity>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putHolidayDays(days: List<HolidayDayEntity>)
     @Query("DELETE FROM holiday_days WHERE year = :year") suspend fun deleteHolidayYear(year: Int)
+
+    @Query("SELECT * FROM alarm_replicas") suspend fun replicas(): List<AlarmReplicaEntity>
+    @Query("SELECT * FROM alarm_replicas WHERE id=:id") suspend fun replica(id: String): AlarmReplicaEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putReplica(value: AlarmReplicaEntity)
+    @Query("DELETE FROM alarm_replicas") suspend fun clearReplicas()
 }
