@@ -32,7 +32,7 @@ jobs:
           version=$(sed -n 's/^ackbellVersion=//p' gradle.properties)
           [[ "$GITHUB_REF_NAME" == "v$version" ]]
       - name: Build and test
-        run: bash gradlew :app:assembleDebug :app:testDebugUnitTest :reminder-core:jvmTest :reminder-server:test :reminder-server:installDist --no-configuration-cache
+        run: bash gradlew :app:assembleDebug :app:testDebugUnitTest :reminder-core:jvmTest :reminder-client:jvmTest :reminder-server:test :reminder-server:installDist --no-configuration-cache
       - name: Build signed APK
         if: github.ref_type == 'tag'
         env:

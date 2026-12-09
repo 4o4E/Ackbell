@@ -21,7 +21,7 @@ class AlarmRemote internal constructor(
     private var cache: Cache? = null
 
     suspend fun loadAlarms() = mutex.withLock { publish(loaded()) }
-    private suspend fun loaded(): Cache = cache ?: (load()?.let { wire.decodeFromString<Cache>(it) } ?: Cache()).also { cache = it }
+    private suspend fun loaded(): Cache = cache ?: (load()?.let { wire.decodeFromString(Cache.serializer(), it) } ?: Cache()).also { cache = it }
     private fun publish(value: Cache) { mutable.value = AlarmView(value.rules, value.devices, value.actions, homeEnabled = value.homeEnabled) }
 
     override suspend fun syncAlarms() = mutex.withLock {
@@ -68,6 +68,6 @@ class AlarmRemote internal constructor(
             if ((rules[record.rule.id]?.revision ?: -1) <= record.revision) rules[record.rule.id] = record
         }
         val next = base.copy(rules = rules.values.toList())
-        persist(wire.encodeToString(next)); cache = next; publish(next)
+        persist(wire.encodeToString(Cache.serializer(), next)); cache = next; publish(next)
     }
 }
